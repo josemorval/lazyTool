@@ -35,123 +35,293 @@ STRATA11 20000 0
 0 0 1 0.5 1
 0 0 1 0.5 1
 0 0 1 0.5 1
-0 "" 12 0 0 1 0 0 0 0 0 0 0 "
-float3 twilight(float2 uv,float4 k){
-float2 q=(uv*2-1)*float2(rightAspect.w,-1)/forwardLens.w;
-float3 d=normalize(forwardLens.xyz+q.x*rightAspect.xyz+q.y*upFocus.xyz);
-float3 sun=normalize(float3(-.501,.064,1));
-float mu=clamp(dot(d,sun),-1,1);
-// Plane-parallel optical depths with a finite horizon air mass.
-float3 rayleigh=float3(.0058,.0135,.0331)*8;
-float3 aerosol=.019*k.x;
-float3 extinction=rayleigh+aerosol;
-float m=rsqrt(max(0,d.y)*max(0,d.y)+.0016);
-float3 skyT=exp(-extinction*m);
-float sunMass=rsqrt(sun.y*sun.y+.0016);
-float3 sunT=exp(-extinction*sunMass);
-float g=.79;
-float mie=(1-g*g)*pow(max(.002,1+g*g-2*g*mu),-1.5);
-float3 phase=rayleigh*(.75*(1+mu*mu))+aerosol*mie;
-// Integrate single scattering through an exponential atmosphere in optical depth.
-float delta=sunMass-m;
-float3 integral=abs(delta)<.002 ? m*skyT : m*(skyT-sunT)/delta/extinction;
-float3 radiance=phase*integral;
-float3 multiple=.22*rayleigh/extinction*(1-skyT)*float3(.27,.44,.89);
-float disk=1-smoothstep(k.z-.001,k.z+.001,length(d-sun));
-return k.y*(radiance*.115+multiple+sunT*disk*14)+float3(1,.36,.13)*k.w*exp(-12*abs(d.y));
+0 "" 12 0 0 1 0 0 0 0 0 0 0 "// @help Shared by the sky (A2), solid objects (C-E) and distance fog (G1).
+// All lighting calculations use linear RGB. The post stack handles display gamma.
+
+float3 twilight(float2 uv, float4 sky)
+{
+    // Reconstruct the camera ray. Screen Y increases downward.
+    float2 screen = (uv * 2 - 1) * float2(rightAspect.w, -1) / forwardLens.w;
+    float3 ray = normalize(
+        forwardLens.xyz + screen.x * rightAspect.xyz + screen.y * upFocus.xyz
+    );
+    float3 sun = normalize(float3(-0.501, 0.064, 1));
+    float cosTheta = clamp(dot(ray, sun), -1, 1);
+
+    // Air scatters blue more strongly. Aerosols add a nearly neutral haze.
+    float3 rayleigh = float3(0.0058, 0.0135, 0.0331) * 8;
+    float3 aerosol = 0.019 * sky.x;
+    float3 extinction = rayleigh + aerosol;
+
+    // The small offset limits the path length at the horizon.
+    float viewMass = rsqrt(max(0, ray.y) * max(0, ray.y) + 0.0016);
+    float3 viewTransmission = exp(-extinction * viewMass);
+    float sunMass = rsqrt(sun.y * sun.y + 0.0016);
+    float3 sunTransmission = exp(-extinction * sunMass);
+
+    // The forward lobe of the Mie phase function brightens the sky near the sun.
+    float g = 0.79;
+    float mie = (1 - g * g) * pow(max(0.002, 1 + g * g - 2 * g * cosTheta), -1.5);
+    float3 phase = rayleigh * (0.75 * (1 + cosTheta * cosTheta)) + aerosol * mie;
+
+    // Integrate single scattering along the view ray. When both paths have
+    // nearly equal optical depth, use the limit to avoid dividing by zero.
+    float delta = sunMass - viewMass;
+    float3 integral = abs(delta) < 0.002
+        ? viewMass * viewTransmission
+        : viewMass * (viewTransmission - sunTransmission) / delta / extinction;
+
+    float3 singleScatter = phase * integral;
+    float3 ambientScatter = 0.22 * rayleigh / extinction
+                          * (1 - viewTransmission) * float3(0.27, 0.44, 0.89);
+
+    float disk = 1 - smoothstep(sky.z - 0.001, sky.z + 0.001, length(ray - sun));
+    return sky.y * (singleScatter * 0.115 + ambientScatter + sunTransmission * disk * 14)
+         + float3(1, 0.36, 0.13) * sky.w * exp(-12 * abs(ray.y));
 }
-float3 route(float a,uint i){
-    float lane=6.283185*frac(i*.618034);
-    float r=.235*sqrt(hash(i+31));
-    return float3(4.1*sin(a),1.87+1.37*sin(2*a)+r*sin(lane+3*a),
-                  1.46*cos(a)+r*cos(lane+3*a));
+
+// E1 and E2 must evaluate the same phase so each arrow points along its path.
+// Small, stable offsets break up the otherwise evenly spaced procession.
+float swarmPhase(uint index, float population)
+{
+    return (index + hash(index + 74) * 0.72) * 2 * PI / population + time * 0.67;
 }
-float3 knot(float t){
-    float r=.87+.33*cos(3*t+time*.42);
-    return float3(r*cos(2*t),r*sin(2*t),.47*sin(3*t+time*.42)+.14*cos(4*t-time*.61));
+
+float3 swarmPosition(float phase, uint index)
+{
+    float lane = 6.283185 * frac(index * 0.618034);
+    float radius = 0.235 * sqrt(hash(index + 31));
+
+    // Y cycles twice per lap. Z separates the two passes through the center.
+    return float3(
+        4.1 * sin(phase),
+        1.87 + 1.37 * sin(2 * phase) + radius * sin(lane + 3 * phase),
+        1.46 * cos(phase) + radius * cos(lane + 3 * phase)
+    );
 }
-float3 glaze(float3 albedo,float3 p,float3 n,float3 v){
-    float fres=pow(1-saturate(dot(n,v)),4);
-    float falloff;
-    float3 key=lightVector(suns[0],p,falloff);
-    float h=saturate(dot(n,normalize(key+v)))*step(.00001,falloff);
-    float3 reflection=lerp(float3(.14,.08,.08),float3(.27,.53,.94),smoothstep(-.25,.25,reflect(-v,n).y));
-    return albedo+reflection*(.08+fres*.7)+float3(1,.82,.59)*(.35*pow(h,22)+1.2*pow(h,110));
+
+// Two turns around the center and three radial lobes make a closed trefoil.
+// The same moving phase drives the radius and the over-under crossings.
+float3 trefoilCenter(float t)
+{
+    float radius = 0.87 + 0.33 * cos(3 * t + time * 0.42);
+
+    return float3(
+        radius * cos(2 * t),
+        radius * sin(2 * t),
+        0.47 * sin(3 * t + time * 0.42) + 0.14 * cos(4 * t - time * 0.61)
+    );
+}
+
+float3 glaze(float3 albedo, float3 position, float3 normal, float3 view)
+{
+    float fresnel = pow(1 - saturate(dot(normal, view)), 4);
+
+    // Keep highlights inside the cone. The renderer applies the light intensity
+    // and samples the shadow map after this material stage.
+    float attenuation;
+    float3 lightDir = lightVector(suns[0], position, attenuation);
+    float alignment = saturate(dot(normal, normalize(lightDir + view)))
+                    * step(0.00001, attenuation);
+
+    // Blend a warm ground reflection into a cool sky reflection.
+    float3 reflection = lerp(
+        float3(0.14, 0.08, 0.08),
+        float3(0.27, 0.53, 0.94),
+        smoothstep(-0.25, 0.25, reflect(-view, normal).y)
+    );
+
+    // Combine the broad highlight and the smaller, brighter glint.
+    return albedo + reflection * (0.08 + fresnel * 0.7)
+         + float3(1, 0.82, 0.59) * (0.35 * pow(alignment, 22) + 1.2 * pow(alignment, 110));
 }"
 8 "" 6 0 0 1.45 2.4 .019 .265 0 0 0 0 "// @params Turbidity|Sun energy|Disk radius|Haze
-return twilight(uv,k);"
+// @help Increase Turbidity to broaden the glow. Haze warms the horizon.
+
+// G1 uses these same settings to fade the distant floor into the sky.
+return twilight(uv, k);"
 16 "" 39 68 0 -2.6 6.7 -3.1 119 0 .45 .35 1 ""
 24 "" 25 21 0 -153.4 3.3 .91 .91 1 .48 .21 1.4 ""
 32 "" 26 0 0 .8 1.25 1 2 0 0 0 0 ""
-1 "" 1 4 0 1 0 0 0 0 0 0 0 "return float3((uv.x-.5)*140,0,uv.y*60-14);"
-9 "" 2 1 0 1 0 0 0 0 0 0 0 "item.pos=0;item.size=1;item.angle=0;item.color=1;"
-17 "" 4 0 0 1 0 0 0 0 0 0 0 "float2 st=p.xz*.87;
-float2 w=max(fwidth(st),.0001);
-float2 check=2*(abs(frac((st-.5*w)*.5)-.5)-abs(frac((st+.5*w)*.5)-.5))/w;
-float3 tile=lerp(float3(.052,.073,.104),float3(.48,.52,.56),.5+.5*check.x*check.y);
-return tile;"
+1 "" 1 4 0 1 0 0 0 0 0 0 0 "// The floor extends farther in front of the camera than behind it.
+float x = (uv.x - 0.5) * 140;
+float z = uv.y * 60 - 14;
+
+return float3(x, 0, z);"
+9 "" 2 1 0 1 0 0 0 0 0 0 0 "// B1 already places the floor in world space.
+item.pos = 0;
+item.size = 1;
+item.angle = 0;
+item.color = 1;"
+17 "" 4 0 0 1 0 0 0 0 0 0 0 "// @help Increase the grid scale to make the squares smaller.
+float2 grid = p.xz * 0.87;
+float2 footprint = max(fwidth(grid), 0.0001);
+
+// Average each stripe over one pixel to suppress flicker near the horizon.
+// The difference of two triangle waves integrates the alternating squares.
+float2 low = abs(frac((grid - 0.5 * footprint) * 0.5) - 0.5);
+float2 high = abs(frac((grid + 0.5 * footprint) * 0.5) - 0.5);
+float2 stripes = 2 * (low - high) / footprint;
+float checker = 0.5 + 0.5 * stripes.x * stripes.y;
+
+float3 slate = float3(0.052, 0.073, 0.104);
+float3 ivory = float3(0.48, 0.52, 0.56);
+return lerp(slate, ivory, checker);"
 25 "" 5 0 0 1 0 0 0 0 0 0 0 ""
 2 "" 1 36 0 .71 .115 .32 0 0 0 0 0 "// @params Spin|Bevel|Tilt
-float3 q=float3(uv*2-1,id%2?1:-1);
-q=id<2?q:(id<4?q.zxy:q.yzx);
-float bevel=clamp(k.y,.001,.95);
-float3 core=clamp(q,-1+bevel,1-bevel);
-q=core+normalize(q-core)*bevel;
-q.xy=turn(q.xy,k.z+.18*sin(time*.8));
-q.yz=turn(q.yz,time*k.x*.51);
-return q;"
-10 "" 2 6 0 1 0 0 0 0 0 0 0 "item.pos=float3(-1.83,1.68+.13*sin(time*1.6),0);
-item.size=.735;item.angle=time*.66;item.color=float3(.028,.22,.48);"
-18 "" 4 0 0 1 0 0 0 0 0 0 0 "float edge=min(.5-abs(uv.x-.5),.5-abs(uv.y-.5));
-float stripe=1-smoothstep(.002,.006,abs(edge-.068));
-return glaze(lerp(color,float3(1,.58,.21),stripe),p,n,v);"
+// @help C2 creates six instances. Each instance builds one face of the cube.
+
+// Opposite faces share a local plane. Rotate the axes for each pair.
+float faceSign = (id % 2) ? 1 : -1;
+float3 pointOnFace = float3(uv * 2 - 1, faceSign);
+
+if (id >= 4)
+    pointOnFace = pointOnFace.yzx;
+else if (id >= 2)
+    pointOnFace = pointOnFace.zxy;
+
+// Offset the closest point on an inset cube to round edges and corners.
+float bevel = clamp(k.y, 0.001, 0.95);
+float3 core = clamp(pointOnFace, -1 + bevel, 1 - bevel);
+float3 rounded = core + normalize(pointOnFace - core) * bevel;
+
+float tilt = k.z + 0.18 * sin(time * 0.8);
+rounded.xy = turn(rounded.xy, tilt);
+rounded.yz = turn(rounded.yz, time * k.x * 0.51);
+return rounded;"
+10 "" 2 6 0 1 0 0 0 0 0 0 0 "// Keep all six faces together by using the same transform for every instance.
+float height = 1.68 + 0.13 * sin(time * 1.6);
+
+item.pos = float3(-1.83, height, 0);
+item.size = 0.735;
+item.angle = time * 0.66;
+item.color = float3(0.028, 0.22, 0.48);"
+18 "" 4 0 0 1 0 0 0 0 0 0 0 "// Measure from the nearest edge in face UVs so the gold line follows the cube.
+float2 edgeDistance = 0.5 - abs(uv - 0.5);
+float inset = min(edgeDistance.x, edgeDistance.y);
+float stripe = 1 - smoothstep(0.002, 0.006, abs(inset - 0.068));
+
+float3 gold = float3(1, 0.58, 0.21);
+return glaze(lerp(color, gold, stripe), p, n, v);"
 26 "" 5 0 0 1 0 0 0 0 0 0 0 ""
 3 "" 1 48 0 .213 .12 3 0 0 0 0 0 "// @params Radius|Fluting|Twist
-float t=(id+uv.x)*2*PI/10;
-float3 c=knot(t);
-float3 T=normalize(knot(t+.003)-knot(t-.003));
-float3 U=normalize(cross(T,float3(0,0,1)));
-float3 V=cross(T,U);
-float a=uv.y*2*PI;
-float r=k.x*(1+k.y*cos(9*a+12*t+sin(3*t-time)*k.z)+.1*sin(6*t-time*1.5));
-return c+r*(U*cos(a)+V*sin(a));"
-11 "" 2 10 0 1 0 0 0 0 0 0 0 "item.pos=float3(1.76,1.63,.18);
-item.size=.945;item.angle=.52*sin(time*.65);item.color=1;"
-19 "" 4 0 0 1 0 0 0 0 0 0 0 "float t=(id+uv.x)*.6283185;
-float mixVal=.5+.5*cos(t*3-time+2*PI*uv.y);
-return glaze(lerp(float3(.19,.035,.063),float3(.96,.27,.078),mixVal),p,n,v);"
+// @help Radius sets the tube thickness. Fluting and Twist shape the ridges.
+
+// Each of the ten instances in D2 sweeps one section of the same closed curve.
+const float sections = 10;
+float t = (id + uv.x) * 2 * PI / sections;
+float3 center = trefoilCenter(t);
+
+// Estimate the tangent from neighboring points, then build a perpendicular
+// frame for the circular cross section of the tube.
+const float delta = 0.003;
+float3 tangent = normalize(trefoilCenter(t + delta) - trefoilCenter(t - delta));
+float3 side = normalize(cross(tangent, float3(0, 0, 1)));
+float3 up = cross(tangent, side);
+
+// Nine ridges wind around the tube. A slower pulse varies its thickness.
+float angle = uv.y * 2 * PI;
+float radius = k.x * (
+    1 + k.y * cos(9 * angle + 12 * t + sin(3 * t - time) * k.z)
+      + 0.1 * sin(6 * t - time * 1.5)
+);
+
+return center + radius * (side * cos(angle) + up * sin(angle));"
+11 "" 2 10 0 1 0 0 0 0 0 0 0 "// All sections rock together while the centerline deforms in D1.
+item.pos = float3(1.76, 1.63, 0.18);
+item.size = 0.945;
+item.angle = 0.52 * sin(time * 0.65);
+item.color = 1;"
+19 "" 4 0 0 1 0 0 0 0 0 0 0 "// Continue the color bands across section boundaries.
+// Each section spans one tenth of a full turn.
+float t = (id + uv.x) * 0.6283185;
+float band = 0.5 + 0.5 * cos(t * 3 - time + 2 * PI * uv.y);
+
+float3 burgundy = float3(0.19, 0.035, 0.063);
+float3 copper = float3(0.96, 0.27, 0.078);
+return glaze(lerp(burgundy, copper, band), p, n, v);"
 27 "" 5 0 0 1 0 0 0 0 0 0 0 ""
 4 "" 1 6 0 1 0 0 0 0 0 0 0 "// @flat
-// Three perimeter edges, each swept from the nose to the base.
-float side=uv.x*3;
-float a=floor(side)*2*PI/3;
-float2 corner=lerp(float2(cos(a),sin(a)),float2(cos(a+2*PI/3),sin(a+2*PI/3)),frac(side));
-float b=min(1,uv.y*1.2);
-float3 q=float3(lerp(1,-.51,b),corner*.36*(uv.y>=1?0:b));
-float t=(id+hash(id+74)*.72)*2*PI/abs(passData.y)+time*.67;
-float3 T=normalize(route(t+.003,id)-route(t-.003,id));
-float3 U=normalize(cross(T,float3(0,0,1)));
-return q.x*T+q.y*U+q.z*cross(T,U);"
-12 "" 2 172 0 1 0 0 0 0 0 0 0 "float t=(id+hash(id+74)*.72)*2*PI/count+time*.67;
-item.pos=route(t,id);
-item.angle=0;item.size=.101+.117*hash(id+41);
-item.color=lerp(float3(.7,.12,.012),float3(1,.68,.11),hash(id+36));"
-20 "" 4 0 0 1 0 0 0 0 0 0 0 "return glaze(color,p,n,v)*.67;"
+// @help Keep mesh resolution at 6. The last row closes the triangular base.
+
+// Walk around a triangle in the local YZ plane. Each third of U covers one edge.
+float edge = uv.x * 3;
+float angle = floor(edge) * 2 * PI / 3;
+float2 rim = lerp(
+    float2(cos(angle), sin(angle)),
+    float2(cos(angle + 2 * PI / 3), sin(angle + 2 * PI / 3)),
+    frac(edge)
+);
+
+// The first five rows run from the tip to the rim. Collapse the last row
+// to the base center, closing the fourth face of the tetrahedron.
+float along = min(1, uv.y * 1.2);
+float3 local = float3(
+    lerp(1, -0.51, along),
+    rim * 0.36 * (uv.y >= 1 ? 0 : along)
+);
+
+// E2 sets the world position. Here we only orient the local arrow.
+// The surface stage receives the instance count in passData.y.
+float phase = swarmPhase(id, abs(passData.y));
+float3 forward = normalize(
+    swarmPosition(phase + 0.003, id) - swarmPosition(phase - 0.003, id)
+);
+float3 side = normalize(cross(forward, float3(0, 0, 1)));
+
+return local.x * forward + local.y * side + local.z * cross(forward, side);"
+12 "" 2 172 0 1 0 0 0 0 0 0 0 "// @help Change Instance count to adjust density without changing the route.
+float phase = swarmPhase(id, count);
+item.pos = swarmPosition(phase, id);
+item.angle = 0;  // E1 already aligns the mesh to the path.
+
+// Independent seeds keep size and color stable as the swarm moves.
+item.size = 0.101 + 0.117 * hash(id + 41);
+float3 amber = float3(0.7, 0.12, 0.012);
+float3 gold = float3(1, 0.68, 0.11);
+item.color = lerp(amber, gold, hash(id + 36));"
+20 "" 4 0 0 1 0 0 0 0 0 0 0 "// Tone down the gold so the arrows retain contrast against the sunset.
+return glaze(color, p, n, v) * 0.67;"
 28 "" 5 0 0 1 0 0 0 0 0 0 0 ""
 5 "" 1 3 0 1 0 0 0 0 0 0 0 "// @billboard
-return float3(uv*2-1,0);"
-13 "" 2 920 0 1 0 0 0 0 0 0 0 "float seed=hash(id+7);
-item.pos=float3(13*(hash(id+57)-.5)+.46*sin(time*.42+id),5.6*frac(seed+time*.019),10*hash(id+21)-5);
-item.size=.006+.016*pow(hash(id+83),3);item.angle=0;item.color=float3(1,.67,.34)*(.3+hash(id+12));"
-21 "" 4 1 0 1 0 0 0 0 0 0 0 "float2 d=uv*2-1;
-particleOpacity=pow(saturate(1-dot(d,d)),2)*softParticle(.22)*.69;
+// The renderer aligns this centered quad with the camera.
+return float3(uv * 2 - 1, 0);"
+13 "" 2 920 0 1 0 0 0 0 0 0 0 "// @help Change the rise speed or sway amplitude to adjust the air current.
+
+// Stagger the wrap point so the motes never reset as a group.
+float seed = hash(id + 7);
+float sway = 0.46 * sin(time * 0.42 + id);
+float x = 13 * (hash(id + 57) - 0.5) + sway;
+float y = 5.6 * frac(seed + time * 0.019);
+float z = 10 * hash(id + 21) - 5;
+
+// Cubing the random value favors tiny specks with a few larger highlights.
+item.pos = float3(x, y, z);
+item.size = 0.006 + 0.016 * pow(hash(id + 83), 3);
+item.angle = 0;
+item.color = float3(1, 0.67, 0.34) * (0.3 + hash(id + 12));"
+21 "" 4 1 0 1 0 0 0 0 0 0 0 "// Soften the quad into a disk and fade it near opaque surfaces.
+float2 offset = uv * 2 - 1;
+float disk = pow(saturate(1 - dot(offset, offset)), 2);
+
+particleOpacity = disk * softParticle(0.22) * 0.69;
 return color;"
 29 "" 5 0 0 1 0 0 0 0 0 0 0 ""
 6 "" 8 0 0 .0035 0 0 0 0 0 0 0 "// @params Mist
-float z=inputFrame.SampleLevel(linearClamp,uv,0).a;
-float reach=max(0,z-10);
-float fog=1-exp(-reach*reach*k.x);
-return abs(z-60)<.01 ? color : lerp(color,twilight(uv,args[8]),fog);"
+// @help Mist controls how quickly distant geometry blends into the sky.
+
+// The scene stores camera depth in alpha. A depth of 60 marks the background.
+// Preserve it so the sky and any dust in front of it keep their original color.
+float depth = inputFrame.SampleLevel(linearClamp, uv, 0).a;
+if (abs(depth - 60) < 0.01)
+    return color;
+
+// Keep the foreground clear. Slot 8 holds the sky settings from A2.
+float distanceInMist = max(0, depth - 10);
+float fog = 1 - exp(-distanceInMist * distanceInMist * k.x);
+float3 skyColor = twilight(uv, args[8]);
+
+return lerp(color, skyColor, fog);"
 7 "" 36 0 0 1 0 0 0 0 0 0 0 ""
 15 "" 29 0 0 .15 1.2 .55 .71 0 0 0 0 ""
 23 "" 31 0 0 0 1.05 .18 1 0 0 0 0 ""
