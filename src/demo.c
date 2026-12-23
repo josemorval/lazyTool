@@ -17,16 +17,9 @@
 #ifndef PLAYER_END
 #define PLAYER_END 0
 #endif
-#define GRID 12
-#define CAPACITY (GRID*GRID*GRID+3)
-#define SIDES 32
-#define ARRAY_COUNT(a) (sizeof(a) / sizeof((a)[0]))
-
 typedef struct { float x, y, z; } Vec;
-typedef struct { Vec p, n; } Vertex;
-typedef struct { Vec p; float material; Vec axis; float w; } Instance;
 typedef struct { float x, y, z, w; } Four;
-typedef struct { Four dir, right, up, tint; } Sun;
+typedef struct { Four dir, right, up, tint, spot; } Sun;
 typedef struct { Four eye, right, up, forward, pass;
     Four effects, grading;
     Four weather;
@@ -38,33 +31,24 @@ typedef struct {
     ID3D11RenderTargetView *rt;
     ID3D11ShaderResourceView *srv;
 } Target;
-typedef struct {
-    Vec start, direction;
-    float release; int across, down, run;
-} Tile;
 
 #include "scene.inc"
 
-static const float pitch = 0.275f;
-static const float floorY = -1.65f;
 static ID3D11Device *device;
 static ID3D11DeviceContext *ctx;
 static IDXGISwapChain *swap;
 enum { Layers=5 };
-static Target output, scene, down[Layers], bloomUp[Layers-1], focused, mirror, shadow, optics;
+static Target output, scene, down[Layers], bloomUp[Layers-1], focused, mirror, optics;
 static ID3D11DepthStencilView *depth;
-static ID3D11VertexShader *meshVS, *screenVS;
-static ID3D11PixelShader *meshPS, *bloomPS, *reducePS, *expandPS, *dofPS, *resolvePS, *bouncePS, *combineBouncePS, *lensPS, *finishPS;
-static ID3D11InputLayout *layout;
-static ID3D11Buffer *cube, *cave, *instances, *constants;
+static ID3D11VertexShader *screenVS;
+static ID3D11PixelShader *bloomPS, *reducePS, *expandPS, *dofPS, *resolvePS, *bouncePS, *combineBouncePS, *lensPS, *finishPS;
+static ID3D11Buffer *constants;
 static Frame frame;
 static void setFx(const float *values)
 {
     int i;
     for(i=0;i<FX_COUNT;i++) frame.fx[i]=values[i];
 }
-static Tile tiles[GRID * GRID * GRID + 1];
-static int tileCount, caveCount;
 static HWND window;
 #ifndef STRATA_EDITOR
 static int paused, restart;
@@ -101,12 +85,6 @@ static float maxf(float a, float b) { return a > b ? a : b; }
 static float clamp(float x, float a, float b) { return minf(maxf(x, a), b); }
 static float mix(float a, float b, float t) { return a + (b - a) * t; }
 
-static float smooth(float a, float b, float x)
-{
-    float t = clamp((x - a) / (b - a), 0.0f, 1.0f);
-    return t * t * (3.0f - 2.0f * t);
-}
-
 static Vec vec(float x, float y, float z)
 {
     Vec v;
@@ -136,13 +114,6 @@ static Four four(Vec v, float w)
     r.z = v.z;
     r.w = w;
     return r;
-}
-
-static float noise(unsigned int x)
-{
-    x = (x ^ (x >> 16)) * 0x7feb352du;
-    x = (x ^ (x >> 15)) * 0x846ca68bu;
-    return (float)((x ^ (x >> 16)) & 65535u) / 65535.0f;
 }
 
 static ID3D11Buffer *buffer(UINT size, UINT bind, const void *data)
@@ -200,26 +171,10 @@ static int pixelShader(const char *name, ID3D11PixelShader **shader)
     return SUCCEEDED(hr);
 }
 
-static int vertexShaders(void)
+static int screenShader(void)
 {
-    static const D3D11_INPUT_ELEMENT_DESC elements[] = {
-        {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
-        {"NORMAL",   0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0},
-        {"INSTANCE", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, 0, D3D11_INPUT_PER_INSTANCE_DATA, 1},
-        {"INSTANCE", 1, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, 16, D3D11_INPUT_PER_INSTANCE_DATA, 1}
-    };
-    ID3DBlob *code = compile("meshVS", "vs_5_0");
-    const void *data;
-    SIZE_T size;
     int ok;
-    if (!code) return 0;
-    data = ID3D10Blob_GetBufferPointer(code);
-    size = ID3D10Blob_GetBufferSize(code);
-    ok = SUCCEEDED(ID3D11Device_CreateVertexShader(device, data, size, 0, &meshVS)) &&
-         SUCCEEDED(ID3D11Device_CreateInputLayout(device, elements, ARRAY_COUNT(elements), data, size, &layout));
-    ID3D10Blob_Release(code);
-    if (!ok) return 0;
-    code = compile("screenVS", "vs_5_0");
+    ID3DBlob *code = compile("screenVS", "vs_5_0");
     if (!code) return 0;
     ok = SUCCEEDED(ID3D11Device_CreateVertexShader(device, ID3D10Blob_GetBufferPointer(code),
                                                   ID3D10Blob_GetBufferSize(code), 0, &screenVS));
@@ -306,215 +261,12 @@ static int graphics(void)
             if(i<Layers-1 && !target(&bloomUp[i],WIDTH>>(i+1),HEIGHT>>(i+1))) return 0;
         }
     }
-    return unpack(packedShaders,sizeof(packedShaders),shaders,sizeof(shaders)) && target(&shadow, WIDTH, HEIGHT) && target(&optics,WIDTH/4,HEIGHT/4) && target(&mirror, WIDTH, HEIGHT) && target(&scene, WIDTH, HEIGHT) && target(&focused, WIDTH, HEIGHT) && vertexShaders() &&
-           pixelShader("meshPS", &meshPS) && pixelShader("bloomPS", &bloomPS) &&
+    return unpack(packedShaders,sizeof(packedShaders),shaders,sizeof(shaders)) && target(&optics,WIDTH/4,HEIGHT/4) && target(&mirror, WIDTH, HEIGHT) && target(&scene, WIDTH, HEIGHT) && target(&focused, WIDTH, HEIGHT) && screenShader() &&
+           pixelShader("bloomPS", &bloomPS) &&
            pixelShader("reducePS",&reducePS) && pixelShader("expandPS",&expandPS) && pixelShader("dofPS",&dofPS) && pixelShader("resolvePS",&resolvePS) && pixelShader("bouncePS",&bouncePS) && pixelShader("combineBouncePS",&combineBouncePS) && pixelShader("lensPS",&lensPS) && pixelShader("finishPS", &finishPS);
 }
 
 static const int quad[6] = {0, 1, 2, 0, 2, 3};
-enum { cubeCount = 6 * 3 * 3 * 6 };
-
-static Vertex bevel(Vec point)
-{
-    const float h = 0.262f;
-    Vec core = vec(clamp(point.x, -h, h), clamp(point.y, -h, h), clamp(point.z, -h, h));
-    Vertex v;
-    v.n = unit(sub(point, core));
-    v.p = add(core, scale(v.n, 0.013f));
-    return v;
-}
-
-static ID3D11Buffer *makeCube(void)
-{
-    static Vertex mesh[cubeCount];
-    static const float edge[] = {-0.275f, -0.262f, 0.262f, 0.275f};
-    Vertex *dst = mesh;
-    int face, x, y, j;
-    for (face = 0; face < 6; ++face) {
-        for (y = 0; y < 3; ++y) {
-            for (x = 0; x < 3; ++x) {
-                for (j = 0; j < 6; ++j) {
-                    float a = edge[x + (quad[j] == 1 || quad[j] == 2)];
-                    float b = edge[y + (quad[j] >= 2)];
-                    float h = (face & 1) ? -edge[3] : edge[3];
-                    Vec p = vec(h, a, b);
-                    if (face / 2 == 1) p = vec(b, h, a);
-                    if (face / 2 == 2) p = vec(a, b, h);
-                    *dst++ = bevel(p);
-                }
-            }
-        }
-    }
-    return buffer(sizeof(mesh), D3D11_BIND_VERTEX_BUFFER, mesh);
-}
-
-static Vertex *triangle(Vertex *out, Vec a, Vec b, Vec c, Vec inward)
-{
-    Vec n = unit(cross(sub(b, a), sub(c, a)));
-    if (dot(n, inward) < 0.0f) n = scale(n, -1.0f);
-    out[0].p = a;
-    out[1].p = b;
-    out[2].p = c;
-    out[0].n = out[1].n = out[2].n = n;
-    return out + 3;
-}
-
-static ID3D11Buffer *makeCave(void)
-{
-    static const float heights[] = {-1.65f,-1.65f,-1.65f,-1.65f,-0.5f,2,4,6,8,9};
-    static const float radii[] = {0.015f,4,12,20,21,21,16,10,6,0.04f};
-    static Vec rings[ARRAY_COUNT(radii)][SIDES];
-    static Vertex mesh[(ARRAY_COUNT(radii) - 1) * SIDES * 6 + SIDES * 6];
-    Vertex *dst = mesh;
-    unsigned int j, k;
-    for (j = 0; j < ARRAY_COUNT(radii); ++j) {
-        for (k = 0; k < SIDES; ++k) {
-            float angle = 6.2831853f * ((float)k + 0.42f * (float)(j & 1)) / SIDES;
-            float lump = sine(angle * 3.0f + (float)j * 0.53f) * 0.095f;
-            float radius = radii[j] * (1.0f + lump + 0.19f * (noise(j * 61 + k) - 0.5f));
-            float roughness = j < 3 ? 0.24f : 0.96f;
-            float height = heights[j] + minf(radius * 0.12f, roughness) * (noise(j * 37 + k) - 0.5f);
-            rings[j][k] = vec(radius * cosine(angle), j < 4 ? floorY : height, radius * sine(angle));
-        }
-    }
-    for (j = 0; j < ARRAY_COUNT(radii) - 1; ++j) {
-        for (k = 0; k < SIDES; ++k) {
-            unsigned int next = (k + 1) % SIDES;
-            Vec a = rings[j][k], b = rings[j][next];
-            Vec c = rings[j + 1][next], d = rings[j + 1][k];
-            Vec inward = sub(vec(0.0f, 1.1f, 0.0f), scale(add(add(a, b), add(c, d)), 0.25f));
-            dst = triangle(dst, a, b, c, inward);
-            dst = triangle(dst, a, c, d, inward);
-        }
-    }
-    for (k = 0; k < SIDES; ++k) {
-        unsigned int next = (k + 1) % SIDES;
-        dst = triangle(dst, vec(0, heights[0], 0), rings[0][k], rings[0][next], vec(0, 1, 0));
-        j = ARRAY_COUNT(radii) - 1;
-        dst = triangle(dst, vec(0, heights[j], 0), rings[j][k], rings[j][next], vec(0, -1, 0));
-    }
-    caveCount = (int)(dst - mesh);
-    return buffer(caveCount * sizeof(Vertex), D3D11_BIND_VERTEX_BUFFER, mesh);
-}
-
-static void makeTiles(void)
-{
-    int x, y, z;
-    Tile *lead = tiles;
-    lead->start = vec(-0.5f*pitch, floorY+8.5f*pitch, -5.5f*pitch);
-    lead->direction = vec(1,0,0);
-    lead->release = 1.05f;
-    lead->across = 6;
-    lead->down = 8;
-    lead->run = 48;
-    tileCount = 1;
-    for (z=0; z<GRID; ++z) for (x=0; x<GRID; ++x) {
-        float ridge = 2.0f + sine(x*.74f+z*.37f) + .84f*cosine(z*.91f-x*.42f);
-        int height = 8 + (int)clamp(ridge+2*noise(13*z+x+987)-.6f,0,4);
-        if (!z && x>=5) height=8;
-        for (y=height-1; y>=0; --y) {
-            Tile *a = &tiles[tileCount++];
-            int k = x<6 ? x : 11-x;
-            a->direction = vec(x<6 ? -1.f : 1.f,0,0);
-            a->start = vec((x-5.5f)*pitch, floorY+(y+0.5f)*pitch,(z-5.5f)*pitch);
-            if(y>=8) {
-                // Remove the weathered crown from above, in a wave towards the back.
-                a->down = -1;
-                a->release = .42f + .14f*z + .06f*(x<5?5-x:x-5)
-                           + .68f*(11-y) + .18f*noise(x+13*z+47);
-            } else {
-                a->across = k;
-                a->down = y;
-                a->run = 6*y+5-k;
-                a->release = 4.65f + .14f*z + (x<6 ? .24f : 0) + ((7-y)*15.8f+1.75f*k)/6.65f;
-            }
-        }
-    }
-}
-
-static Instance place(Vec p, float material)
-{
-    Instance i;
-    i.p = p;
-    i.material = material;
-    i.axis = vec(0, 0, 0);
-    i.w = 1.0f;
-    return i;
-}
-
-static Instance moveTile(const Tile *tile, float time)
-{
-    const float q = 1.570796327f;
-    Vec up = vec(0,1,0), d = tile->direction, axis = cross(up,d);
-    Instance i = place(tile->start, 1);
-    float age = maxf(0,time-tile->release);
-    float step = tile==tiles ? 2.75f*minf(age,2.18f)+6.65f*maxf(0,age-2.18f) : 6.65f*age;
-    int top = tile->across, wall = tile->down;
-    float angle = 0;
-    // The lip uses two quarter turns about the same fixed edge.
-    int n;
-    for (n=0; n<top+wall+tile->run+(wall>0) && step>0; ++n) {
-        int lip = n==top && wall>0;
-        int vertical = n>top && n<top+wall;
-        float duration = lip ? 2.0f : 1.0f;
-        float f = minf(1,step/duration);
-        float a = q*duration*mix(f,smooth(0,1,f),0.66f);
-        Vec normal = vertical ? d : up;
-        Vec travel = vertical ? scale(up,-1) : d;
-        float c = cosine(a), sn = sine(a);
-        i.p = add(i.p,scale(add(scale(travel,1-c+sn),scale(normal,c+sn-1)),pitch*0.5f));
-        angle += a;
-        step -= duration;
-
-    }
-    i.axis = scale(axis, sine(angle * 0.5f));
-    i.w = cosine(angle * 0.5f);
-    return i;
-}
-
-// Locked compositions. The action crosses the focus plane.
-static void camera(float t)
-{
-    Vec eye, look;
-    float lens;
-    if(t<1.64f) {
-        eye=vec(.36f,.87f,-2.14f);
-        look=vec(-.014f,.71f,-1.51f);
-        lens=2.24f;
-    } else if(t<3.36f) {
-        eye=vec(2.82f,2.52f,-4.85f);
-        look=vec(.12f,.75f,-.27f);
-        lens=2.68f;
-    } else if(t<4.99f) {
-        eye=vec(3.75f,-.27f,-3.48f);
-        look=vec(1.73f,-.47f,-1.34f);
-        lens=1.55f;
-    } else if(t<7.74f) {
-        eye=vec(4.87f,-1.47f,-4.42f);
-        look=vec(4.72f,-1.51f,-1.37f);
-        lens=1.39f;
-    } else if(t<15.5f) {
-        eye=vec(4.64f,2.42f,-7.22f);
-        look=vec(0,-.52f,0);
-        lens=1.62f;
-    } else if(t<20) {
-        eye=vec(5.58f,-1.16f,-2.86f);
-        look=vec(3.58f,-1.49f,-.8f);
-        lens=2.28f;
-    } else {
-        eye=vec(1.2f,6.15f,-6.6f);
-        look=vec(0,-1.33f,0);
-        lens=.59f;
-    }
-    Vec forward = unit(sub(look, eye));
-    Vec right = unit(cross(vec(0, 1, 0), forward));
-    Vec up = cross(forward, right);
-    frame.eye = four(eye, t);
-    frame.right = four(right, (float)WIDTH / HEIGHT);
-    frame.up = four(up, dot(sub(look, eye), forward));
-    frame.forward = four(forward, lens);
-}
-
 static void viewport(UINT w, UINT h)
 {
     D3D11_VIEWPORT vp;
@@ -523,77 +275,6 @@ static void viewport(UINT w, UINT h)
     vp.Height = (float)h;
     vp.MaxDepth = 1.0f;
     ID3D11DeviceContext_RSSetViewports(ctx, 1, &vp);
-}
-
-static void drawMesh(ID3D11Buffer *mesh, UINT count, UINT copies, UINT start)
-{
-    ID3D11Buffer *buffers[] = {mesh, instances};
-    static const UINT strides[] = {sizeof(Vertex), sizeof(Instance)};
-    static const UINT offsets[] = {0, 0};
-    ID3D11DeviceContext_IASetVertexBuffers(ctx, 0, 2, buffers, strides, offsets);
-    ID3D11DeviceContext_DrawInstanced(ctx, count, copies, 0, start);
-}
-
-// Each active emitter produces a 4x4x4 group of small cube instances.
-static ID3D11ComputeShader *scatter;
-static ID3D11Buffer *emitters, *chips, *chipMesh;
-static ID3D11ShaderResourceView *sources;
-static ID3D11UnorderedAccessView *particles;
-
-static int makeParticles(void)
-{
-    D3D11_SHADER_RESOURCE_VIEW_DESC inDesc = {0};
-    D3D11_UNORDERED_ACCESS_VIEW_DESC outDesc = {0};
-    static Vertex mesh[36];
-    ID3DBlob *code = compile("scatterCS","cs_5_0");
-    HRESULT hr;
-    int j;
-    if(!code) return 0;
-    hr = ID3D11Device_CreateComputeShader(device, ID3D10Blob_GetBufferPointer(code),
-                                         ID3D10Blob_GetBufferSize(code),0,&scatter);
-    ID3D10Blob_Release(code);
-    if(FAILED(hr)) return 0;
-    for(j=0;j<36;j++) {
-        int face=j/6, k=quad[j%6];
-        float a=k==1||k==2 ? .275f : -.275f, b=k>=2 ? .275f : -.275f;
-        float h=face&1 ? -.275f : .275f;
-        mesh[j].p=face<2 ? vec(h,a,b) : face<4 ? vec(b,h,a) : vec(a,b,h);
-        mesh[j].n=face<2 ? vec(h,0,0) : face<4 ? vec(0,h,0) : vec(0,0,h);
-    }
-    chipMesh=buffer(sizeof(mesh),D3D11_BIND_VERTEX_BUFFER,mesh);
-    emitters=buffer(CAPACITY*sizeof(Four),D3D11_BIND_SHADER_RESOURCE,0);
-    chips=buffer(CAPACITY*64*sizeof(Instance),D3D11_BIND_VERTEX_BUFFER|D3D11_BIND_UNORDERED_ACCESS,0);
-    inDesc.Format=outDesc.Format=DXGI_FORMAT_R32G32B32A32_FLOAT;
-    inDesc.ViewDimension=D3D11_SRV_DIMENSION_BUFFER;
-    inDesc.Buffer.NumElements=CAPACITY;
-    outDesc.ViewDimension=D3D11_UAV_DIMENSION_BUFFER;
-    outDesc.Buffer.NumElements=CAPACITY*128;
-    return chipMesh && emitters && chips &&
-        SUCCEEDED(ID3D11Device_CreateShaderResourceView(device,(ID3D11Resource*)emitters,&inDesc,&sources)) &&
-        SUCCEEDED(ID3D11Device_CreateUnorderedAccessView(device,(ID3D11Resource*)chips,&outDesc,&particles));
-}
-
-static void scatterChips(Four *list, int count)
-{
-    ID3D11UnorderedAccessView *none=0;
-    if(!count) return;
-    ID3D11DeviceContext_UpdateSubresource(ctx,(ID3D11Resource*)emitters,0,0,list,0,0);
-    ID3D11DeviceContext_CSSetShader(ctx,scatter,0,0);
-    ID3D11DeviceContext_CSSetShaderResources(ctx,0,1,&sources);
-    ID3D11DeviceContext_CSSetUnorderedAccessViews(ctx,0,1,&particles,0);
-    ID3D11DeviceContext_Dispatch(ctx,count,1,1);
-    ID3D11DeviceContext_CSSetUnorderedAccessViews(ctx,0,1,&none,0);
-}
-
-static void drawTiles(int solid,int groups)
-{
-    drawMesh(cube,cubeCount,solid,1);
-    if(groups) {
-        ID3D11Buffer *buffers[]={chipMesh,chips};
-        static const UINT strides[]={sizeof(Vertex),sizeof(Instance)}, offsets[]={0,0};
-        ID3D11DeviceContext_IASetVertexBuffers(ctx,0,2,buffers,strides,offsets);
-        ID3D11DeviceContext_DrawInstanced(ctx,36,64*groups,0,0);
-    }
 }
 
 static void post(Target *to, Target *from, ID3D11ShaderResourceView *second,
@@ -614,78 +295,6 @@ static void post(Target *to, Target *from, ID3D11ShaderResourceView *second,
 #if defined(STRATA_EDITOR) || PLAYER_KEYS
 #include "editor/wire.h"
 #endif
-static int caveSolid,caveGroups;
-static int drawCave(float t,int autoCamera)
-{
-    static int loaded;
-    static Instance data[GRID * GRID * GRID + 3];
-    static const float clear[] = {0.029f, 0.043f, 0.055f, 65.0f};
-    static Four active[CAPACITY];
-    int j,solid=0,groups=0;
-    if(!loaded) {
-        cube=makeCube();cave=makeCave();makeTiles();
-        instances=buffer(CAPACITY*sizeof(Instance),D3D11_BIND_VERTEX_BUFFER,0);
-        if(!cube || !cave || !instances || !makeParticles()) return 0;
-        loaded=1;
-    }
-    data[0] = place(vec(0,0,0),0);
-    for(j=0;j<tileCount;j++) {
-        Tile *a=&tiles[j];
-        float age=t-a->release;
-        if(age>=0 && age<2.2f) {
-            Vec origin=a->start;
-            if(a->down>=0) origin.y+=pitch*.5f;
-            active[groups++]=four(origin,a->down<0 ? age : age+4);
-        }
-        if(a->down<0 && age>=.72f) continue;
-        data[++solid]=moveTile(a,t);
-        data[solid].material+=noise(j+153)*.1f;
-        if(a->down<0) {
-            data[solid].w=data[solid].material;
-            data[solid].material=2+clamp(age/.72f,0,1);
-        }
-    }
-    scatterChips(active,groups);
-    data[1].material = 1.25f;
-    if(autoCamera) {
-        camera(t);
-        frame.forward.w *= frame.grading.y;
-        frame.up.w *= frame.grading.z;
-    }
-    ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)instances, 0, 0, data, 0, 0);
-    viewport(WIDTH, HEIGHT);
-    ID3D11DeviceContext_IASetInputLayout(ctx, layout);
-    ID3D11DeviceContext_VSSetShader(ctx, meshVS, 0, 0);
-    ID3D11DeviceContext_PSSetShader(ctx, meshPS, 0, 0);
-    {
-        ID3D11ShaderResourceView *empty = 0;
-        ID3D11DeviceContext_PSSetShaderResources(ctx, 2, 1, &empty);
-        frame.pass = four(vec(0,0,0),2);
-        ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)constants, 0, 0, &frame, 0, 0);
-        ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &shadow.rt, depth);
-        ID3D11DeviceContext_ClearRenderTargetView(ctx, shadow.rt, clear);
-        ID3D11DeviceContext_ClearDepthStencilView(ctx, depth, D3D11_CLEAR_DEPTH, 1, 0);
-        drawTiles(solid,groups);
-    }
-    frame.pass = four(vec(1.0f/WIDTH,1.0f/HEIGHT,0),1);
-    ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)constants, 0, 0, &frame, 0, 0);
-    ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &mirror.rt, depth);
-    ID3D11DeviceContext_PSSetShaderResources(ctx, 2, 1, &shadow.srv);
-    ID3D11DeviceContext_ClearRenderTargetView(ctx, mirror.rt, clear);
-    ID3D11DeviceContext_ClearDepthStencilView(ctx, depth, D3D11_CLEAR_DEPTH, 1, 0);
-    drawTiles(solid,groups);
-    frame.pass.w = 0;
-    ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)constants, 0, 0, &frame, 0, 0);
-    ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &scene.rt, depth);
-    ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &mirror.srv);
-    ID3D11DeviceContext_ClearRenderTargetView(ctx, scene.rt, clear);
-    ID3D11DeviceContext_ClearDepthStencilView(ctx, depth, D3D11_CLEAR_DEPTH, 1.0f, 0);
-    drawTiles(solid,groups);
-    drawMesh(cave, caveCount, 1, 0);
-    caveSolid=solid;caveGroups=groups;
-    return 1;
-}
-
 #include "gpu_runtime.h"
 #ifndef STRATA_EDITOR
 #include "project.inc"

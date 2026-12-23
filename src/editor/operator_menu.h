@@ -8,9 +8,9 @@ struct OperatorGroup {
 };
 static constexpr OperatorGroup operatorGroups[]={
     {"Geometry",          {Surface,Generate,Modify,Ribbon}},
-    {"Rendering",         {Material,Draw,Indirect,Backdrop,Cave}},
+    {"Rendering",         {Material,Draw,Indirect,Backdrop}},
     {"Images & filters",  {Texture,Canvas,Snapshot,Filter}},
-    {"Lighting",          {Directional,BounceGI,Volume}},
+    {"Lighting",          {Directional,Spotlight,BounceGI,Volume}},
     {"Simulation",        {Pbd,Feedback,Particles}},
     {"Compute & buffers", {Dispatch,Store,Recall,LoadBuffer}},
     {"Events & code",     {EventDef,EventCall,SharedCode}},
@@ -22,7 +22,7 @@ static_assert([] {
     int seen[GEnd]={};
     for(auto& group:operatorGroups)
         for(int k:group.members) if(k) ++seen[k];
-    for(int k=1;k<GEnd;k++) if(seen[k]!=(k!=Camera)) return false;
+    for(int k=1;k<GEnd;k++) if(seen[k]!=(k!=Camera && *gpuNames[k])) return false;
     return true;
 }(), "Group every grid operator exactly once");
 

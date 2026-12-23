@@ -42,12 +42,26 @@ static int lightGeometry(const GpuOp *ops)
     int i,n=0,slots[2];
     ID3D11ShaderResourceView *views[2]={0};
     frame.sun[0].dir.w=frame.sun[1].dir.w=0;
-    for(i=0;i<GGrid && n<2;i++) if(ops[i].kind==Directional && ops[i].arg[2]>0) {
+    for(i=0;i<GGrid && n<2;i++) if((ops[i].kind==Directional && ops[i].arg[2]>0) || (ops[i].kind==Spotlight && ops[i].arg[3]>0)) {
         const float *a=ops[i].arg,*rgb=ops[i].aim;
         float az=a[0]*.017453293f,el=a[1]*.017453293f;
         Vec dir=vec(sine(az)*cosine(el),sine(el),-cosine(az)*cosine(el));
         Vec tangent=vec(cosine(az),0,sine(az));
         Sun *s=&frame.sun[n];
+        if(ops[i].kind==Spotlight) {
+            Vec pos=vec(a[0],a[1],a[2]);
+            float halfAngle=ops[i].count*.00872664626f;
+            dir=unit(sub(pos,vec(rgb[0],rgb[1],rgb[2])));
+            tangent=unit(cross(dir,dir.y*dir.y>.999f?vec(0,0,1):vec(0,1,0)));
+            s->spot=four(pos,cosine(halfAngle)/sine(halfAngle));
+            s->dir=four(dir,a[3]);
+            s->right=four(tangent,1);
+            s->up=four(cross(tangent,dir),rgb[3]);
+            s->tint=four(vec(1,1,1),1.25f);
+            slots[n++]=i;
+            continue;
+        }
+        s->spot.w=0;
         s->dir=four(dir,a[2]);
         s->right=four(tangent,1.f/ops[i].count);
         s->up=four(cross(tangent,dir),a[3]);

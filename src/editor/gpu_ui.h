@@ -4,10 +4,14 @@ static void editGpu() { dirty=true; needsApply=true; }
 #include "node_view.h"
 #include "operator_menu.h"
 #include "pass_ui.h"
-static void newScene() {
+static void newScene(bool blank=false) {
     if(!confirmChange()) return;
-    project=newGraph();path.clear();selectScene();
-    savedRevision=-1;dirty=true;status="New GPU scene";selected=0;cursor=1;playing=false;
+    if(blank) project=Project{};
+    else if(!project.read("src/examples/Showcase.project")) {
+        status="Cannot read src/examples/Showcase.project";return;
+    }
+    path.clear();selected=0;selectScene();dirty=false;
+    status=blank?"Completely New":"New";cursor=blank?1.f:2.24f;playing=false;
 }
 static void gpuGrid() {
     blockKeys();
@@ -89,10 +93,10 @@ static void gpuGrid() {
         image=IM_COL32(225,155,105,255),buffer=IM_COL32(122,198,181,255),
         sim=IM_COL32(241,201,125,255),eventColor=IM_COL32(186,151,255,255);
     constexpr ImU32 colors[]={0,mesh,compute,compute,shader,draw,image,image,shader,lemon,buffer,sim,shader,draw,
-        buffer,buffer,compute,sim,sim,image,image,draw,eventColor,eventColor,image,mesh,buffer,lemon,buffer,buffer,buffer,buffer,buffer,buffer,buffer,buffer,buffer,buffer,eventColor};
+        buffer,buffer,compute,sim,sim,image,image,draw,eventColor,eventColor,image,mesh,buffer,lemon,buffer,buffer,buffer,buffer,buffer,buffer,buffer,buffer,buffer,buffer,eventColor,mesh};
     static_assert(IM_ARRAYSIZE(colors)==GEnd);
     const char* labels[]={"","VS","CS","CS","PS","DRAW","PS","TEX","POST","CUT","SRV","90 Hz","HLSL","STRIP",
-        "SAVE","READ","CS","SIM","SIM","TEX","HDR","GPU","DEF","RUN","3D","SUN","GI","FOG","FX", "FX", "FX", "FX", "FX", "FX", "FX", "FX", "IN","OUT","BOX"};
+        "SAVE","READ","CS","SIM","SIM","TEX","HDR","GPU","DEF","RUN","3D","SUN","GI","FOG","FX", "FX", "FX", "FX", "FX", "FX", "FX", "FX", "IN","OUT","BOX","SPOT"};
     for(int i=0;i<GGrid;i++) {
         ui::PushID(1000+i);
         const auto& op=project.gpu[i];
@@ -227,7 +231,7 @@ static void gpuInspector() {
         }
         return;
     }
-    if(kind>=FxFocus) {
+    if(kind>=FxFocus && kind<=LayoutFrame) {
         opticalButtons(i,kind);
         if(kind!=LayoutFrame) nodeView(i,kind);
         if(kind<FxScene) postInspector(op);
@@ -318,7 +322,7 @@ static void gpuInspector() {
         if(!needsApply && gpuError.empty()) for(int j=0;j<GGrid;j++) if(eventMap.origin[j]==i && eventMap.call[j]>=0) {
             if(ui::Button(("Inspect "+cellName(j)).c_str())) selectCell(j);
         }
-    } else if(kind!=Directional && kind!=BounceGI) nodeView(i,kind);
+    } else if(kind!=Directional && kind!=Spotlight && kind!=BounceGI) nodeView(i,kind);
     const auto flags=ImGuiSliderFlags_AlwaysClamp;
     if(kind==Draw) {
         if(ui::InputText("Screen target",project.resource[i].data(),32)) editGpu();
@@ -352,14 +356,24 @@ static void gpuInspector() {
         ui::TextUnformatted("Ray samples");
         if(ui::DragInt("##samples",&op.count,1,1,512,"%d",flags)) editGpu();
     }
-    if(kind==Directional || kind==BounceGI) {
+    if(kind==Directional || kind==Spotlight || kind==BounceGI) {
         auto slider=[&](const char* label,float& v,float lo,float hi) {
             ui::TextUnformatted(label);ui::PushID(label);
             if(ui::SliderFloat("##v",&v,lo,hi,"%.2f",flags)) editGpu();
             ui::PopID();
         };
         auto& a=op.arg;
-        if(kind==Directional) {
+        if(kind==Spotlight) {
+            ui::TextUnformatted("Position");
+            if(ui::DragFloat3("##position",a,.025f)) editGpu();
+            ui::TextUnformatted("Target");
+            if(ui::DragFloat3("##target",op.aim,.025f)) editGpu();
+            ui::TextUnformatted("Cone angle");
+            if(ui::SliderInt("##cone",&op.count,5,150,"%d degrees",flags)) editGpu();
+            ui::TextUnformatted("Intensity");
+            if(ui::DragFloat("##power",a+3,.5f,0,5000,"%.1f",flags)) editGpu();
+            slider("Shadow strength",op.aim[3],0,1);
+        } else if(kind==Directional) {
             slider("Azimuth (deg)",a[0],-180,180);
             slider("Elevation (deg)",a[1],-89,89);
             slider("Intensity",a[2],0,10);
@@ -381,7 +395,6 @@ static void gpuInspector() {
         if(parent<0) nodeView(i,kind);
         return;
     }
-    if(kind==Cave) {ui::TextWrapped("Procedural cave and falling cubes with automatic camera.");return;}
     if(kind==Indirect) {ui::TextWrapped("Compact positive sizes on GPU, then draw indexed instances.");return;}
     if(kind==LoadBuffer) {
         ui::TextUnformatted("Source column");

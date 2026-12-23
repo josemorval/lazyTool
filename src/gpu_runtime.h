@@ -579,9 +579,6 @@ static HRESULT renderSample(float t,const GpuOp *ops,const float *curve,int samp
     float lens=2,focusOffset=0;
     Vec aim=vec(0,0,0);
     Target *current=&scene;
-#if defined(STRATA_EDITOR) || PLAYER_KEYS
-    int drewCave=0;
-#endif
     if(!generator) return E_FAIL;
 #ifdef STRATA_EDITOR
     // Reclaim large abandoned render targets before allocating the next graph.
@@ -673,20 +670,6 @@ static HRESULT renderSample(float t,const GpuOp *ops,const float *curve,int samp
         capturePass(i,&scene);
 #endif
     }
-    for(i=0;i<GGrid;i++) if(ops[i].kind==Cave) {
-        stamp(i,0);
-        if(!drawCave(t,active<0)) return E_FAIL;
-        ID3D11DeviceContext_IASetInputLayout(ctx,0);
-        ID3D11DeviceContext_PSSetShaderResources(ctx,0,1,&none);
-        ID3D11DeviceContext_PSSetShaderResources(ctx,2,1,&none);
-        stamp(i,1);
-#if defined(STRATA_EDITOR) || PLAYER_KEYS
-        drewCave=1;
-#endif
-#ifdef STRATA_EDITOR
-        capturePass(i,&scene);
-#endif
-    }
     generatedColumns=0;
     if(!lightGeometry(ops)) return E_FAIL;
     for(i=0;i<GGrid;i++) if(ops[i].kind==Snapshot) {
@@ -762,14 +745,6 @@ static HRESULT renderSample(float t,const GpuOp *ops,const float *curve,int samp
         // Replay instance generation because later operators reuse the same buffers.
         // Simulation, filters and post run just once.
         beginWire();
-        if(drewCave) {
-            frame.pass.w=0;
-            ID3D11DeviceContext_UpdateSubresource(ctx,(ID3D11Resource*)constants,0,0,&frame,0,0);
-            ID3D11DeviceContext_IASetInputLayout(ctx,layout);
-            ID3D11DeviceContext_VSSetShader(ctx,meshVS,0,0);
-            drawTiles(caveSolid,caveGroups);drawMesh(cave,caveCount,1,0);
-            ID3D11DeviceContext_IASetInputLayout(ctx,0);
-        }
         graphGeometry(ops,1);
         endWire();
     }

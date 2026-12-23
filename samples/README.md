@@ -18,10 +18,10 @@ Open a linked project with **Ctrl+O** and use **Ctrl+Shift+S** to save your own 
 | [10 Diffusion](10%20Diffusion%20-%20Iterative%20events.project) | Repeated events | **B2** | Compare 1, 20 and 64 iterations. The upper trace shows the input. Use Go to definition to find the smoothing pass below D1. |
 | [11 Resonance](11%20Resonance%20-%20Simulation%20history.project) | Simulation history | **A5** | Adjust Seconds and rewind. The trail interpolates stored states at 90 Hz. Change Damping in A1 and watch the response to a force peak. |
 | [12 Arcade](12%20Arcade%20-%20Shadows%20bounce%20and%20fog.project) | Lighting | **C4** | Bypass C4, then C3. Compare the shafts in the air with the bounce on the ground. C1 and C2 cast the shadows. |
-| [13 Survey](13%20Survey%20-%20Cave%20and%20edge%20scanner.project) | Edge detection | **A3** | Raise Threshold to isolate strong edges. A4 uses the A2 snapshot outside the moving band. |
+| [13 Spotlight](13%20Spotlight.project) | Perspective shadows | **C1** | Move Position X and narrow the cone. Compare shadow size as the spheres rise and fall. |
 | [14 Binary](14%20Binary%20-%20Shared%20draws%20and%20collisions.project) | Shared draw calls | **D3** | Lower the rim brightness in D3. A3 and B3 share the draw stack but receive different sets of instances. |
 | [15 Culture](15%20Culture%20-%20Feedback%20reaction%20diffusion.project) | Reaction and diffusion | **A2** | Play from the beginning with 2 iterations, then 8. D2 mixes concentrations and A2 feeds the result back to A1. |
-| [16 Afterlight](16%20Afterlight%20-%20Lens%20and%20film.project) | Lens and film | **E1** | Set Warp and Grain to zero. Isolate Lens optics and DOF only in the viewport. |
+| [16 Crosslight](16%20Crosslight.project) | Two spotlights | **C2** | Bypass C2 and compare the two shadows. Compare the shadows as Control X lifts the rings. Change the stripe frequency in C3. |
 | [17 Corona](17%20Corona%20-%20Two%20blooms.project) | Two bloom passes | **C3** | Bypass C3 and C4 separately. Swap C4 and C5 to move the second bloom after the tone curve. |
 | [18 Split](18%20Split%20-%20Snapshot%20mix.project) | Snapshot blending | **F3** | Find the filter that reads the C4 snapshot. Adjust Speed and Feather to change the transition. |
 | [19 Spectrum](19%20Spectrum%20-%20Shared%20bloom.project) | Shared bloom | **F2** | Edit the Extract tint and press Ctrl+Enter. Use Make unique in C4 to separate the second call. |
@@ -29,9 +29,9 @@ Open a linked project with **Ctrl+O** and use **Ctrl+Shift+S** to save your own 
 ## Choose a technique
 
 - **Trails**. Use 07 for a known trajectory, 08 for short velocity trails or 11 for a simulated path that survives rewinding.
-- **State**. Compare 09 for a saved intermediate buffer with 15 for feedback across frames. In 08, 15 and 16, seeking backward or jumping ahead by more than 250 ms can reset persistent state. Play from the start when comparing results.
+- **State**. Compare 09 for a saved intermediate buffer with 15 for feedback across frames. In 08 and 15, seeking backward or jumping ahead by more than 250 ms can reset persistent state. Play from the start when comparing results.
 - **Events**. In 10 a call repeats a calculation. In 14 two draws share a definition. In 15 the repeated calculation feeds the next frame.
-- **Post effects**. Try 16 through 19 to isolate individual stages. Lower Temporal samples to 1 if playback is slow.
+- **Post effects**. Try 17 through 19 to isolate individual stages. Lower Temporal samples to 1 if playback is slow.
 
 ## GPU node index
 
@@ -39,15 +39,15 @@ Each entry gives the sample number and the cell address. K denotes a camera key.
 
 | Node | Samples and cells |
 |---|---|
-| Surface | 01 A1, 02 A1, 02 B2, 05 A1, 07 A2, 08 B1, 09 A4, 09 B3, 10 A2, 10 B4, 11 A2, 12 A1, 12 B1, 14 D2, 15 B3, 15 C2, 16 C2 |
-| Instances | 01 A2, 02 A2, 05 A2, 06 A1, 07 A3, 10 A1, 11 A3, 12 A2, 12 B2, 14 A2 |
+| Surface | 01 A1, 02 A1, 02 B2, 05 A1, 07 A2, 08 B1, 09 A4, 09 B3, 10 A2, 10 B4, 11 A2, 12 A1, 12 B1, 13 A1, 13 B1, 14 D2, 15 B3, 15 C2, 16 A1, 16 B1 |
+| Instances | 01 A2, 02 A2, 05 A2, 06 A1, 07 A3, 10 A1, 11 A3, 12 A2, 12 B2, 13 A2, 13 B2, 14 A2, 16 A2 |
 | Transform | 02 A3, 02 B3, 09 A3, 09 B2, 10 B3, 10 D2, 14 B2, 15 D2, 15 B2 |
-| Material | 01 A3, 02 A4, 05 A3, 12 A3, 12 B3, 14 D3 |
-| Draw | 01 A4, 02 A5, 05 A4, 07 A4, 08 B3, 09 A5, 09 B4, 10 A3, 10 B5, 11 A4, 12 A4, 12 B4, 14 D4, 15 C3, 16 C3 |
-| Background | 01 H1, 02 H1, 03 C1, 04 A1, 05 H1, 06 H1, 07 H1, 08 H1, 09 H1, 10 H1, 11 H1, 12 H1, 14 H1, 15 H1, 17 A1, 18 A1, 19 A1 |
-| Texture | 03 A1, 16 A2 |
-| Filter | 04 A3, 04 A4, 13 A3, 13 A4, 16 E1, 18 F3, 19 F2, 19 F3, 19 F4, 19 F5 |
-| Camera | 01 K1, 02 K1, 05 K1, 05 K2, 05 K3, 05 K4, 05 K5, 06 K1, 07 K1, 08 K1, 09 K1, 10 K1, 11 K1, 12 K1, 14 K1, 15 K1 |
+| Material | 01 A3, 02 A4, 05 A3, 12 A3, 12 B3, 13 A3, 13 B3, 14 D3, 16 A3, 16 B3 |
+| Draw | 01 A4, 02 A5, 05 A4, 07 A4, 08 B3, 09 A5, 09 B4, 10 A3, 10 B5, 11 A4, 12 A4, 12 B4, 13 A4, 13 B4, 14 D4, 15 C3, 16 A4, 16 B4 |
+| Background | 01 H1, 02 H1, 03 C1, 04 A1, 05 H1, 06 H1, 07 H1, 08 H1, 09 H1, 10 H1, 11 H1, 12 H1, 14 H1, 15 H1, 16 D2, 17 A1, 18 A1, 19 A1 |
+| Texture | 03 A1, 16 C3 |
+| Filter | 04 A3, 04 A4, 18 F3, 19 F2, 19 F3, 19 F4, 19 F5 |
+| Camera | 01 K1, 02 K1, 05 K1, 05 K2, 05 K3, 05 K4, 05 K5, 06 K1, 07 K1, 08 K1, 09 K1, 10 K1, 11 K1, 12 K1, 13 K1, 14 K1, 15 K1, 16 K1 |
 | Load buffer | 02 B1, 10 B1, 14 B1 |
 | Simulation | 11 A1, 14 A1 |
 | Shared HLSL | 07 A1, 15 E1 |
@@ -56,18 +56,18 @@ Each entry gives the sample number and the cell address. K denotes a camera key.
 | Recall | 09 B1, 15 B1 |
 | Dispatch | 09 A1, 09 C1, 15 C1 |
 | Feedback | 08 B2, 15 A1 |
-| Particles | 08 A1, 16 C1 |
-| Canvas | 03 B1, 16 B1 |
-| Snapshot | 04 A2, 13 A2, 18 C4 |
+| Particles | 08 A1, 16 B2 |
+| Canvas | 03 B1, 16 D1 |
+| Snapshot | 04 A2, 18 C4 |
 | Indirect | 02 B4, 15 B4 |
 | Event | 10 D1, 14 D1, 15 D1, 19 F1 |
 | Call | 10 B2, 14 A3, 14 B3, 15 A2, 19 C3, 19 C4 |
-| Cave | 13 A1, 16 A1 |
 | Directional | 12 C1, 12 C2, 14 E1, 14 E2 |
 | Bounce GI | 12 C3, 14 E3 |
 | Volumetric light | 12 C4, 14 E4 |
 | Bloom | 17 C3, 17 C4, 18 C3 |
-| Tone mapping | 17 C5, 18 F5, 19 C5 |
-| Scene Color | 17 C2, 18 C2, 18 F2, 19 C2 |
-| Display | 17 C6, 18 F6, 19 C6 |
+| Tone mapping | 13 H2, 16 H2, 17 C5, 18 F5, 19 C5 |
+| Scene Color | 13 H1, 16 H1, 17 C2, 18 C2, 18 F2, 19 C2 |
+| Display | 13 H3, 16 H3, 17 C6, 18 F6, 19 C6 |
 | Frame | 17 C1, 18 C1, 18 F1, 19 C1 |
+| Spotlight | 13 C1, 16 C1, 16 C2 |

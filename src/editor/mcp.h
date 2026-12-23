@@ -62,7 +62,7 @@ static void change(Project& p,const J& op) {
         check(!a.kind,"Cell occupied");
         std::string name=op.at("type");
         int kind=1;while(kind<GEnd && name!=gpuNames[kind]) ++kind;
-        check(kind<GEnd && (i>=GGrid)==(kind==Camera),"Invalid type or cell for this operator");
+        check(kind<GEnd && *gpuNames[kind] && (i>=GGrid)==(kind==Camera),"Invalid type or cell for this operator");
         createOp(p,i,kind);
     } else {
         check(a.kind!=0,"Empty cell");

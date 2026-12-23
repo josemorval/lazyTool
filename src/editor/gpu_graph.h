@@ -7,7 +7,7 @@ inline std::string installed;
 inline GpuOp live[GSize]{};
 inline bool gpuReady=false;
 inline unsigned monitorGeneration=0;
-inline const char* gpuNames[]={"Empty","Surface","Instances","Transform","Material","Draw","Background","Texture","Filter","Camera","Load buffer","Simulation","Shared HLSL","Ribbon","Store","Recall","Dispatch","Feedback","Particles","Canvas","Snapshot","Indirect","Event","Call","Cave","Directional","Bounce GI","Volumetric light","Depth of field","Bloom","Lens optics","Tone mapping","Film & color","Finishing","Shutter & iris","Chromatic fringe","Scene Color","Display","Frame"};
+inline constexpr const char* gpuNames[]={"Empty","Surface","Instances","Transform","Material","Draw","Background","Texture","Filter","Camera","Load buffer","Simulation","Shared HLSL","Ribbon","Store","Recall","Dispatch","Feedback","Particles","Canvas","Snapshot","Indirect","Event","Call","","Directional","Bounce GI","Volumetric light","Depth of field","Bloom","Lens optics","Tone mapping","Film & color","Finishing","Shutter & iris","Chromatic fringe","Scene Color","Display","Frame","Spotlight"};
 inline const char* defaults[]={
     "",
     "return sphere(uv);",
@@ -55,7 +55,7 @@ inline const char* defaults[]={
     "                        .08 * cos(time + item.angle));\n"
     "item.size = k.y * saturate(1 - abs(item.pos.y) / 1.5);\n"
     "item.color = k.w * float3(1, .38, .09);",
-    "return float3(uv, .5 + .5 * sin(time));","","","","","","","","// Volumetric light","","","","","","","","","","",""
+    "return float3(uv, .5 + .5 * sin(time));","","","","","","","","// Volumetric light","","","","","","","","","","","",""
 };
 static_assert(sizeof(defaults)/sizeof(defaults[0])==GEnd);
 inline std::string shaderDefault(int kind) {
@@ -115,7 +115,8 @@ inline void createOp(Project& p,int slot,int kind) {
     if(kind==BounceGI) a={BounceGI,0,{1.25f,2,1,2}};
     if(kind==Camera) a={Camera,0,{6,0,1.5f,2},{},SmoothKey};
     if(kind==Pbd) a={Pbd,0,{1,1,1,1}};
-    if(kind>=FxFocus) p.setupPost(slot,kind);
+    if(kind==Spotlight) a={Spotlight,60,{-3,6,-3,100},{0,0,0,1}};
+    if(kind>=FxFocus && kind<=LayoutFrame) p.setupPost(slot,kind);
     p.source[slot]=shaderDefault(kind);p.muted[slot]=false;
 }
 inline Project newGraph() {
@@ -241,8 +242,16 @@ inline bool generateFlat(const Project& p,std::string& code,GpuOp* ops) {
                 if(!mesh || !items) return fail("Draw needs a Surface and an instance buffer above it.");
                 if(op.kind==Indirect) op.count=items;
                 break;
-            case Directional:
-                if(++suns>2) return fail("Use up to two directional lights.");
+            case Spotlight: case Directional:
+                if(++suns>2) return fail("Use up to two lights across Directional and Spotlight.");
+                if(op.kind==Spotlight) {
+                    float d2=0;
+                    for(int j=0;j<3;j++) {float d=op.arg[j]-op.aim[j];d2+=d*d;}
+                    if(d2<.0001f) return fail("Move the spotlight away from its target.");
+                    if(op.count<5 || op.count>150 || op.arg[3]<0 || op.arg[3]>5000 ||
+                       op.aim[3]<0 || op.aim[3]>1) return fail("Invalid spotlight settings.");
+                    break;
+                }
                 if(op.count<1 || op.count>200) return fail("Shadow width must be 1 to 200.");
                 if(op.arg[2]<0 || op.arg[2]>10 || op.arg[3]<0 || op.arg[3]>1 ||
                    op.aim[3]<0 || op.aim[3]>3) return fail("Invalid directional light.");
@@ -262,7 +271,7 @@ inline bool generateFlat(const Project& p,std::string& code,GpuOp* ops) {
                 if(!op.count) op.count=512;
                 if(op.count<1 || op.count>TexLimit) return fail("Texture resolution must be 1 to 16384.");
                 break;
-            case Cave: case Backdrop: if(++backgrounds>1) return fail("Keep only one background.");break;
+            case Backdrop: if(++backgrounds>1) return fail("Keep only one background.");break;
             }
         }
         available[c]=items;

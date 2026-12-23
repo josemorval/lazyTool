@@ -3,7 +3,7 @@
 // texture allocation, while the user owns the HLSL run at each level.
 struct PassRole {const char *name,*begin,*end,*tip;};
 inline constexpr PassRole roles[]={
-    {"Composite","float4 finishPS(","// Fine grains","Preserve center.a. It carries the depth for downstream passes."},
+    {"Composite","float4 finishPS(","// End composite","Preserve center.a. It carries the depth for downstream passes."},
     {"Extract","float4 bloomPS(","float3 tent(","Average four HDR samples after applying the soft threshold."},
     {"Reduce","float3 tent(","float4 expandPS(","One invocation per smaller level. The 3x3 tent weights sum to 16."},
     {"Expand","float4 expandPS(","Texture2D optics","Blend the local level with the softer image from the smaller level."},
@@ -47,7 +47,7 @@ inline std::string passDefault(int kind,int role) {
     if(kind==FxLens) text+=section("    if(stage==PostLens","    if(stage==PostTone");
     if(kind==FxTone) text+=section("    if(stage==PostTone","    if(stage==PostFilm");
     if(kind==FxFilm) text+=section("    if(stage==PostFilm","    if(stage!=PostDisplay");
-    if(kind==FxOutput) return text+section("    if(diagnostic==4)","// Fine grains");
+    if(kind==FxOutput) return text+section("    if(diagnostic==4)","// End composite");
     return text+"    return float4(color,center.a);\n}\n";
 }
 // Append independent shader translation units after the graph. The same

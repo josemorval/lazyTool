@@ -2,6 +2,12 @@
 
 [Home](../README.md) · [Export](export.md) · [Sample exercises](../samples/README.md)
 
+## Start a project
+
+**File > New** or **Ctrl+N** opens an untitled copy of the [sunset showcase](../src/examples/Showcase.project). The editor starts here when launched without a file. **Completely New** clears all operators, camera keys, parameter cells and clips. Its viewport stays black until you add something visible. Right-click a free GPU cell and choose **Rendering > Background** for a first pass.
+
+In the showcase, change the sky in A2, the spotlight in A3 and sunlight in A4. Column B draws the checkerboard. Columns C and D build the rotating cube and a deforming trefoil. In E2 change the instance count to adjust the swarm. E1 aligns each tetrahedron with the tangent of the figure eight. F draws dust with additive billboards. G blends distant geometry into the sky. H controls the final image.
+
 ## Change the cloth in Faultline
 
 1. Open [Faultline](../projects/Faultline.project) with **Ctrl+O**. Press **Ctrl+Shift+S** and save a working copy. A `.project` file contains the graph, shader code, shots, parameters and animation data. Open projects from trusted sources because the editor runs their shaders.
@@ -50,7 +56,9 @@ Navigating the viewport pauses playback. Hold the right mouse button to look aro
 
 ## Inspect lighting and post effects
 
-Use up to two **Directional** lights. Shadow width sets the world area covered by each 1536 × 1536 map. Reduce the width for detail and increase it if shadows disappear near the edges. Shadow strength zero skips that map.
+Right-click a cell and choose **Lighting > Spotlight**. Move **Position** and **Target** apart, then set the full cone angle (5 to 150 degrees). The beam has a soft edge and inverse-square falloff. Opaque meshes cast perspective shadows. Compare the [single light](../samples/13%20Spotlight.project) and [crossed beams](../samples/16%20Crosslight.project) examples.
+
+A graph supports two lights in any combination of **Spotlight** and **Directional**. For a directional light, adjust azimuth and elevation. Shadow width sets the world area covered by each 1536 × 1536 map. Reduce the width for detail and increase it if shadows disappear near the edges. Shadow strength zero skips that map.
 
 Draw opaque objects before transparent layers. Transparent materials test depth without writing it. Order alpha layers from back to front. In [Aftershock Emitters](../projects/Aftershock_Emitters.project), inspect columns C and D for smoke and sparks.
 

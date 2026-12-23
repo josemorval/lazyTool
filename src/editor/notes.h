@@ -26,7 +26,7 @@ static constexpr NodeNote notes[]={
     {"Draws only instances with positive size after GPU compaction.","Supply a surface and an item buffer. F4 shows the buffer before compaction.","Hide every second instance to compare."},
     {"Defines a reusable stack of operators.","Give it a name. The first empty row or next Event ends the stack.","In FluxEvents edit the shared material and watch both calls."},
     {"Runs the selected event in this column.","Leave room for one copy. Iterations repeats a Transform stack on the GPU. Use loopIndex (from zero) and loopCount in its shaders.","In Cinder, A3 returns the solved field to A2 once per time step. Try 4 vs 18 iterations."},
-    {"Renders a procedural cave, falling cubes and reflections.","Use one background source. Camera keys override the automatic camera.","Open Strata and press F3 to see the mesh."},
+    {}, // Retired STRATA11 slot 24
     {"Lights opaque Draw and Indirect surfaces. Up to two lights can be active.","Adjust angles and tint. Shadow width covers a region centered on the world origin.","Lower the key light in Chiaroscuro for longer shadows."},
     {"Approximates a diffuse bounce from visible HDR surfaces.","Reach limits distance. Color bleed controls tint. Place it before filters.","Toggle E3 in Chiaroscuro with B to compare the floor."},
     {"Scatters directional light along each view ray up to the nearest visible surface.","Add a Directional light with shadows. Density controls extinction, Reach sets the distance in scene units and Forward emphasizes backlighting. Increase Ray samples for smoother shafts.","Open Confluence to inspect a custom aperture mask and airborne dust."},
@@ -41,6 +41,7 @@ static constexpr NodeNote notes[]={
     {"Starts a post stack from the resolved scene.","The image flows down the column. Use Filter to add your own HLSL.","Place Bloom then Display below Scene Color."},
     {"Presents the current image.","Only one Display can be active.","Move Display above Film to skip grain."},
     {"Groups cells visually.","Use the stage name as a title. Width and height are measured in cells.","Select the whole region to move the contents."},
+    {"Projects a circular beam from Position toward Target. Shares two light slots with Directional.","Set the full cone angle in degrees. Intensity falls with distance squared. Opaque geometry casts perspective shadows.","Move Position X to slide the shadow across the ground."},
     {"An empty parameter cell passes its input through unchanged.","Each column starts at 1 and runs down to an Output.","Try Value, Multiply and Output."},
     {"Replaces the current signal with a constant.","Set Amount and connect an Output below.","Start exposure at 1."},
     {"Multiplies the incoming signal by Amount.","Use it to scale a chain of animated values.","Set 0.5 for half the intensity."},

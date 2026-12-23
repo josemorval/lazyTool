@@ -12,65 +12,6 @@ cbuffer Frame : register(b0)
 
 };
 
-static const float3 goldLight = float3(-3.9, 3.9, 1.0);
-static const float3 blueLight = float3(4.4, 2.8, -3.2);
-static const float3 gold = float3(1.0, 0.53, 0.24);
-static const float3 blue = float3(0.20, 0.57, 1.0);
-
-struct Vertex {
-    float3 position : POSITION;
-    float3 normal : NORMAL;
-    float4 offset : INSTANCE0;
-    float4 turn : INSTANCE1;
-};
-
-struct Surface {
-    float4 clip : SV_Position;
-    float3 positionWS : TEXCOORD0;
-    float3 normal : TEXCOORD1;
-    float3 local : TEXCOORD2;
-    nointerpolation float material : TEXCOORD3;
-    nointerpolation float variation : TEXCOORD4;
-    float depth : TEXCOORD5;
-    nointerpolation float erosion : TEXCOORD6;
-};
-
-float3 rotate(float3 v, float4 turn)
-{
-    return v + 2.0 * cross(turn.xyz, cross(turn.xyz, v) + turn.w * v);
-}
-
-float2 lightPlane(float3 p) {
-    return (p.xz+p.y*float2(.61,-.23))/float2(13,5);
-}
-
-Surface meshVS(Vertex v)
-{
-    Surface s;
-    float size=v.offset.w<0 ? -v.offset.w : (v.offset.w>0 ? .5 : 1);
-    float3 local=v.position*size;
-    // The top skin recedes first. Keep the base seated on the next layer.
-    if(v.offset.w>=2) local.y=lerp(local.y,-.1375,smoothstep(2.03,2.95,v.offset.w)*.89);
-    s.positionWS = rotate(local, v.turn) + v.offset.xyz;
-    s.normal = rotate(v.normal, v.turn);
-    s.local = v.position;
-    s.material = v.offset.w<0 ? 1.5 : v.offset.w;
-    s.erosion=v.offset.w-2;
-    if(s.erosion>=0) s.material=v.turn.w;
-    s.variation=frac((s.erosion>=0 ? s.material : v.offset.w)*317.71);
-    float3 view = s.positionWS - eyeTime.xyz;
-    if(postParams.w>0) view.y = -3.30-s.positionWS.y-eyeTime.y;
-    s.depth = dot(view, forwardLens.xyz);
-    s.clip = float4(dot(view, rightAspect.xyz) / rightAspect.w,
-                    dot(view, upFocus.xyz), 0.0, s.depth);
-    s.clip.xy *= forwardLens.w;
-    s.clip.xy += timing.yz*s.clip.w;
-    s.clip.z = (s.depth - 0.06) * (65.0 / 64.94);
-    if(postParams.w>1.5) s.clip=float4(lightPlane(s.positionWS),.5-s.positionWS.y*.1,1);
-    return s;
-}
-
-Texture2D shadow : register(t2);
 Texture2D scene : register(t0);
 Texture2D glow : register(t1);
 SamplerState linearClamp : register(s0);
@@ -81,115 +22,6 @@ float rnd(float2 q) {
     a+=dot(a,a.yzx+33.33);
     return frac((a.x+a.y)*a.z);
 }
-float field(float2 p) {
-    float2 i=floor(p), u=frac(p);
-    u=u*u*(3-2*u);
-    return lerp(lerp(rnd(i),rnd(i+float2(1,0)),u.x),
-                lerp(rnd(i+float2(0,1)),rnd(i+1),u.x),u.y);
-}
-float stone(float2 p) {
-    return .53*field(p)+.26*field(p*3.1)+.14*field(p*9)+.07*field(p*32);
-}
-static const float3 sky=float3(.62,.85,1);
-static const float3 sun=float3(-3.9,8,1);
-float2 shaft(float3 p) {
-    return p.xz-sun.xz-(8-p.y)*float2(.61,-.23);
-}
-float3 lamp(float3 ray,float3 n,float3 v,float rough,float3 tint) {
-    float3 l=normalize(ray), h=normalize(l+v);
-    float nh=saturate(dot(n,h)), nl=saturate(dot(n,l));
-    float a=rough*rough, b=1+nh*nh*(a-1);
-    return nl*(.28*tint+.13*a/(b*b)*lerp(tint,1,pow(1-saturate(dot(v,h)),5)));
-}
-float4 meshPS(Surface s):SV_Target {
-    if(s.erosion>=0) {
-        float2 q=s.positionWS.xz+s.positionWS.y*float2(.62,.44);
-        float front=.7+.11*(.5-s.local.y/.55)+.19*stone(q*17);
-        clip(front-s.erosion);
-    }
-    if(postParams.w>1.5) return float4(0,0,0,4-s.positionWS.y);
-    float3 p=s.positionWS, n=normalize(s.normal), eye=eyeTime.xyz;
-    if(postParams.w>0) eye.y=-3.3-eye.y;
-    float3 v=normalize(eye-p);
-    bool metal=s.material>.5, water=!metal && p.y< -1.649;
-    float2 uv=metal ? s.local.xy+s.local.z*float2(.83,-.61)+s.variation*19 :
-                      p.xz+p.y*float2(.53,.87);
-    float patina=stone(uv*(metal?11:1.55));
-    float pool=smoothstep(.35,.58,patina);
-    float2 cut=float2(uv.x+.31*uv.y,uv.y-.31*uv.x);
-    float wear=smoothstep(.78,.93,max(field(cut*float2(7,270)),field(uv*float2(382,13))));
-    wear*=1-smoothstep(.002,.012,length(fwidth(uv)));
-    float bump=metal ? .002*patina-.00048*wear :
-        water ? .043*patina*(1-pool*.1)+.00085*field(uv*float2(24,62)) : .34*patina;
-    float3 dx=ddx(p),dy=ddy(p), a=cross(dy,n),b=cross(n,dx);
-    float det=dot(dx,a);
-    n=normalize(n-sign(det)*(a*ddx(bump)+b*ddy(bump))/max(abs(det),1e-8)*(water?lerp(2,.13,pool):1));
-    float3 r=reflect(-v,n);
-    float rim=pow(1-saturate(dot(v,n)),4);
-    float3 base=metal ? lerp(float3(.13,.19,.24),float3(.49,.53,.52),s.variation) :
-                float3(.084,.099,.11);
-    if(s.material>1.2) base=float3(.98,.46,.13);
-    if(s.material>1.4) base=lerp(sky,gold,step(.74,s.variation));
-    base*=.53+.8*patina+.65*wear;
-    float rough=metal ? .085+.23*patina+.24*wear : water ? .36-.31*pool : .62;
-    float3 color=base*(.045+.09*saturate(n.y));
-    float width=length(shaft(p));
-    color+=sky*(.33+5.6*exp(-.39*width*width))*lamp(sun-p,n,v,rough,base);
-    color+=gold*38/(3+dot(goldLight-p,goldLight-p))*lamp(goldLight-p,n,v,rough,base);
-    color+=sky*25/(2+dot(blueLight-p,blueLight-p))*lamp(blueLight-p,n,v,rough,base);
-    if(metal) {
-        float3 env=sky*(.09+.65*smoothstep(.23,.82,r.y)+1.9*exp(-abs(r.y-.13)*24));
-        env+=gold*2.7*exp(-abs(r.x+.75)*19)*smoothstep(-.4,.4,r.z);
-        color+=env*lerp(base,1,rim)*(.26+.74*patina);
-        float3 edge=abs(s.local);
-        float seam=max(min(edge.x,edge.y),min(max(edge.x,edge.y),edge.z));
-        color*=.65+.35*smoothstep(.259,.274,seam);
-        // Low-roughness wet clearcoat on the bevels reflects the skylight.
-        float3 L=normalize(sun-p);
-        float spec=pow(saturate(dot(r,L)),105);
-        color+=sky*spec*(4+32*smoothstep(.259,.268,seam))*(.2+.8*exp(-.26*width*width));
-    } else if(water) {
-        float2 st=s.clip.xy*postParams.xy+n.xz*.052;
-        float4 m=scene.SampleLevel(linearClamp,st,0);
-        float2 d=postParams.xy*(1+6*(1-pool))*saturate(m.a-s.depth);
-        float3 ref=(m.rgb*2+scene.SampleLevel(linearClamp,st+d,0).rgb+
-          scene.SampleLevel(linearClamp,st-d,0).rgb+scene.SampleLevel(linearClamp,st+float2(d.x,-d.y),0).rgb+
-          scene.SampleLevel(linearClamp,st+float2(-d.x,d.y),0).rgb)/6;
-        color*=.3+.7*smoothstep(0,.64,abs(m.a-s.depth));
-        color+=ref*(.12+.78*rim)*(.26+.74*pool);
-    } else {
-        color*=.18;
-        color+=sky*9*exp(-width*width*1.6)*smoothstep(5,8,p.y);
-    }
-    float2 proj=lightPlane(p)*float2(.5,-.5)+.5;
-    float occ=0;
-    [unroll] for(int j=0;j<12;j++) {
-        float2 delta=float2(cos(j*2.4),sin(j*2.4))*sqrt(j+.5)*float2(.001,.0026);
-        float diff=4-p.y-shadow.SampleLevel(linearClamp,proj+delta,0).a;
-        occ+=smoothstep(.025,.085,diff);
-    }
-    color*=1-(s.material>1.2 ? .38 : .68)*occ/12;
-    if(s.material>1.4) color=color*.33+base*.015;
-    return float4(min(color,38),s.depth);
-}
-
-// Integrate scattered light only up to the nearest visible surface.
-float3 mist(float2 uv,float z,float jitter) {
-    float2 q=(uv*2-1)*float2(rightAspect.w,-1)/forwardLens.w;
-    float3 ray=forwardLens.xyz+q.x*rightAspect.xyz+q.y*upFocus.xyz;
-    float dt=min(z,22)/36, sum=0;
-    [loop] for(int j=0;j<36;j++) {
-        float3 p=eyeTime.xyz+ray*((j+jitter)*dt);
-        float2 h=shaft(p);
-        float w=dot(h,h);
-        float bands=field(h*float2(6,2)+eyeTime.w*.036);
-        float slit=exp(-abs(h.x+.35*h.y)*5);
-        bands*=.38+1.25*field(h*2.6+.05*eyeTime.w);
-        sum+=exp(-w*.91)*(.085+bands*bands+.65*slit)*smoothstep(-1.9,3.8,p.y);
-    }
-    return sky*(sum*dt*.57+.026*(1-exp(-.063*z)));
-}
-
 struct Screen {
     float4 clip : SV_Position;
     float2 uv : TEXCOORD0;
@@ -307,7 +139,6 @@ float4 dofPS(Screen s):SV_Target {
         base=lerp(farRGB,g.nearRGB/max(.0001,g.nearW),saturate(g.coverage*1.35/max(.001,g.area)));
     }
     base*=saturate(1-occlusion*finishFx.y*.25);
-    if(postParams.w>=0) base+=effects.x*mist(s.uv,center.a,.22+.56*rnd(s.clip.xy));
     return float4(base,center.a);
 }
 
@@ -572,34 +403,4 @@ float4 finishPS(Screen s):SV_Target {
     float fade=smoothstep(0,.65,eyeTime.w)*(1-smoothstep(endTime-1.35,endTime-.35,eyeTime.w));
     return float4(saturate(color)*fade,1);
 }
-
-// Fine grains peel from the moving erosion front into a shared air current.
-Buffer<float4> origins : register(t0);
-RWBuffer<float4> fragments : register(u0);
-[numthreads(4,4,4)]
-void scatterCS(uint3 group : SV_GroupID, uint3 cell : SV_GroupThreadID, uint id : SV_GroupIndex)
-{
-    float4 src=origins[group.x];
-    bool dust=src.w>=4;
-    float t=dust ? src.w-4 : src.w;
-    float3 grid=(float3(cell)-1.5)*.06875;
-    float2 seed=src.xz*53+src.y*17+float2(id,id*13);
-    float3 r=float3(rnd(seed),rnd(seed+7),rnd(seed+29));
-    float3 p=src.xyz+grid;
-    float2 q=p.xz+p.y*float2(.62,.44);
-    float start=dust ? .33*r.y : .72*(.69*(.5-grid.y/.275)+.31*stone(q*17));
-    float age=max(0,t-start);
-    if(dust) p.y=src.y;
-    float flow=sin(src.z*2+src.x*1.6+age*.9);
-    float f=age*age/(age+.42);
-    p+=f*float3(.22+.13*flow,.09+.17*r.z,-.12+.09*cos(src.x+age));
-    p.y-=.14*age*age;
-    float size=(dust?.008:.022)*(.25+.75*r.x)*smoothstep(0,.14,age)
-               *(1-smoothstep(.35,.91+.49*r.y,age));
-    p.y=max(-1.65+.275*size,p.y);
-    float a=age*(r.z-.5)*2;
-    uint i=(group.x*64+id)*2;
-    fragments[i]=float4(size>.0001 ? p : float3(0,-40,0),-max(size,.00001));
-    fragments[i+1]=float4(normalize(r-.5)*sin(a),cos(a));
-}
-
+// End composite

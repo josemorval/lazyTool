@@ -1,5 +1,5 @@
 // Shared shader interface. Each project appends a function per operator.
-struct SunData { float4 dir,axisX,axisY,tint; };
+struct SunData { float4 dir,axisX,axisY,tint,spot; };
 cbuffer Frame:register(b0) {
     float4 eyeTime, rightAspect, upFocus, forwardLens, passData;
     float4 effects, grading, controls;
@@ -17,26 +17,56 @@ Texture2D inputFrame:register(t7);
 SamplerState linearClamp:register(s0);
 Texture2D<float> sunShadow[2]:register(t11);
 SamplerComparisonState sunCompare:register(s1);
+// Shared by the depth pass and receivers. Retain homogeneous w for clipping
+// triangles that cross the emitter plane. Infinite far plane, near = 0.1.
+float4 spotClip(SunData s,float3 p) {
+    float3 d=p-s.spot.xyz;
+    float z=-dot(d,s.dir.xyz);
+    return float4(float2(dot(d,s.axisX.xyz),dot(d,s.axisY.xyz))*s.spot.w,z-.1,z);
+}
+float3 lightVector(SunData s,float3 p,out float attenuation) {
+    attenuation=1;
+    if(s.spot.w<=0) return s.dir.xyz;
+    float3 delta=s.spot.xyz-p;
+    float r2=max(.0001,dot(delta,delta));
+    float3 L=delta*rsqrt(r2);
+    float outer=s.spot.w*rsqrt(1+s.spot.w*s.spot.w);
+    attenuation=smoothstep(outer,lerp(outer,1,.32),dot(L,s.dir.xyz))/max(.01,r2);
+    return L;
+}
 float3 sunProject(SunData s,float3 p) {
+    if(s.spot.w>0) {
+        float4 clipPos=spotClip(s,p);
+        return clipPos.xyz*float3(.5,.5,1)/max(.0001,clipPos.w)-float3(0,0,.5);
+    }
     return float3(dot(p,s.axisX.xyz),dot(p,s.axisY.xyz),-dot(p,s.dir.xyz)*.5)*s.axisX.w;
 }
 float3 directLighting(float3 p,float3 n) {
     float3 light=.14;
     [unroll] for(int j=0;j<2;j++) {
         SunData s=suns[j];
-        float diffuse=saturate(dot(n,s.dir.xyz));
+        float attenuation;
+        float3 L=lightVector(s,p,attenuation);
+        float diffuse=saturate(dot(n,L));
         float vis=1;
-        [branch] if(s.dir.w>0 && s.axisY.w>0 && diffuse>0) {
+        [branch] if(s.dir.w>0 && s.axisY.w>0 && diffuse>0 && attenuation>0) {
             float3 q=sunProject(s,p);
             float2 uv=.5+q.xy*float2(1,-1);
             float edge=1-smoothstep(.47,.5,max(max(abs(q.x),abs(q.y)),abs(q.z)));
             float bias=(.24+(1-diffuse)*(1+s.tint.w)) / 1536;
+            if(s.spot.w>0) {
+                edge=step(-.5,q.z);
+                // Project a texel footprint onto the receiver plane.
+                float2 grad=float2(dot(n,s.axisX.xyz),dot(n,s.axisY.xyz));
+                float slope=dot(abs(grad),float2(1,1))*dot(L,s.dir.xyz)/max(.04,diffuse);
+                bias=(.26+min(12.0,slope)*(1+s.tint.w))*2*(.5-q.z)/(1536*s.spot.w);
+            }
             float lit=0;
             [unroll] for(int y=-1;y<=1;y++) [unroll] for(int x=-1;x<=1;x++)
                 lit+=sunShadow[j].SampleCmpLevelZero(sunCompare,uv+float2(x,y)*(s.tint.w/1536),.5+q.z-bias);
             vis=1-edge*s.axisY.w*(1-lit/9);
         }
-        light+=s.tint.rgb*(s.dir.w*diffuse*vis);
+        light+=s.tint.rgb*(s.dir.w*diffuse*vis*attenuation);
     }
     return light;
 }
@@ -163,8 +193,12 @@ Vary surfaceVS(uint vertex:SV_VertexID,uint id:SV_InstanceID) {
     o.world=p*item.size+item.pos;
     o.normal=n; o.uv=uv; o.id=id; o.tint=item.color;
     if(renderMode.y>0) {
-        float3 q=sunProject(suns[(int)renderMode.y-1],o.world);
-        o.clip=float4(q.xy*2,.5+q.z,1);
+        SunData light=suns[(int)renderMode.y-1];
+        if(light.spot.w>0) o.clip=spotClip(light,o.world);
+        else {
+            float3 q=sunProject(light,o.world);
+            o.clip=float4(q.xy*2,.5+q.z,1);
+        }
         o.z=0;
         return o;
     }

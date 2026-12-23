@@ -19,6 +19,8 @@ float g = clamp(k.z, -.92, .92);
     [unroll] for (int h = 0; h < 2; h++) {
         SunData sun = suns[h];
         if (sun.dir.w > 0) {
+            float attenuation;
+            float3 L = lightVector(sun,pos,attenuation);
             float3 q = sunProject(sun, pos);
             float visibility = 1;
             if (sun.axisY.w > 0 && max(abs(q.x), abs(q.y)) < .5 && abs(q.z) < .5) {
@@ -27,8 +29,8 @@ float g = clamp(k.z, -.92, .92);
                 visibility = lerp(1, lit, sun.axisY.w);
             }
             float phase =
-                (1 - g * g) * pow(max(.006, 1 + g * g - 2 * g * dot(ray, sun.dir.xyz)), -1.5);
-            light += sun.tint.rgb * sun.dir.w * visibility * phase * .25;
+                (1 - g * g) * pow(max(.006, 1 + g * g - 2 * g * dot(ray, L)), -1.5);
+            light += sun.tint.rgb * sun.dir.w * visibility * phase * attenuation * .25;
         }
     }
     scattered += light * opacity * transmission;

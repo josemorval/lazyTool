@@ -18,7 +18,7 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND,UINT,WPARAM,LP
 namespace ui=ImGui;
 using V=ImVec2;
 static Project project=Project::initial();
-static constexpr const char* scenes[]={"Strata","Orbital","Vesper","Chamber","Flux","FluxEvents","Faultline","Prisma","Abyss","Marea","Relay","Confluence","Caldera"};
+static constexpr const char* scenes[]={"Orbital","Vesper","Chamber","Flux","FluxEvents","Faultline","Prisma","Abyss","Marea","Relay","Confluence","Caldera"};
 static int selected=5,clip=-1,pass=0;
 static bool wireframe=false;
 static float wireOpacity=.48f;
@@ -372,26 +372,11 @@ static void panels() {
     if(ui::BeginMainMenuBar()) {
         wordmark();
         if(ui::BeginMenu("File")) {
-            if(ui::MenuItem("New empty scene","Ctrl+N")) newScene();
-            for(bool sample:{false,true}) if(ui::BeginMenu(sample?"Samples":"Templates")) {
-                WIN32_FIND_DATAA data;
-                HANDLE files=FindFirstFileA(sample?"samples/*.project":"templates/*.project",&data);
-                std::vector<std::string> names;
-                if(files!=INVALID_HANDLE_VALUE) {
-                    do {
-                        if(!(data.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)) names.emplace_back(data.cFileName);
-                    } while(FindNextFileA(files,&data));
-                    FindClose(files);
-                }
-                std::sort(names.begin(),names.end());
-                for(const auto& name:names)
-                    if(ui::MenuItem(name.substr(0,name.size()-8).c_str()) && confirmChange())
-                        openTemplate(name,sample);
-                ui::EndMenu();
-            }
+            if(ui::MenuItem("New","Ctrl+N")) newScene();
+            if(ui::MenuItem("Completely New")) newScene(true);
             if(ui::MenuItem("Open","Ctrl+O")) openFile();
             if(ui::MenuItem("Save","Ctrl+S")) save();
-            if(ui::MenuItem("Save as","Ctrl+Shift+S")) save(true);
+            if(ui::MenuItem("Save As","Ctrl+Shift+S")) save(true);
             ui::EndMenu();
         }
         editMenu();
@@ -557,8 +542,7 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int show) {
     bool inspectGpu=__argc==2 && !strcmp(__argv[1],"--test-monitor");
     bool inspectShader=__argc==2 && !strcmp(__argv[1],"--test-shader");
     bool inspectPost=__argc==2 && !strcmp(__argv[1],"--test-post");
-    bool wireCubes=__argc==2 && !strcmp(__argv[1],"--test-wire-cubes");
-    wireframe=wireCubes || (__argc==2 && !strcmp(__argv[1],"--test-wire"));
+    wireframe=(__argc==2 && !strcmp(__argv[1],"--test-wire"));
     bool testMotion=__argc==2 && !strcmp(__argv[1],"--test-motion");
     bool testSim=__argc==2 && !strcmp(__argv[1],"--test-sim");
     bool samplesOnly=__argc==2 && !strcmp(__argv[1],"--test-samples");
@@ -596,7 +580,7 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int show) {
         }
         return 0;
     }
-    if(path.empty() && !openTemplate("Halo.project")) newScene();
+    if(path.empty()) newScene();
     WNDCLASSA wc={};
     wc.hInstance=app; wc.lpszClassName="StrataEditor"; wc.lpfnWndProc=proc;
     wc.hIcon=LoadIconA(app,MAKEINTRESOURCEA(101));
@@ -691,7 +675,7 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int show) {
             } while(FindNextFileA(files,&data));
             FindClose(files);
         }
-        for(int k=1;k<GEnd;k++) if(kindsSeen[k]<2) {log<<"Need two GPU samples for "<<gpuNames[k]<<std::endl;++failed;}
+        for(int k=1;k<GEnd;k++) if(*gpuNames[k] && kindsSeen[k]<2) {log<<"Need two GPU samples for "<<gpuNames[k]<<std::endl;++failed;}
         for(int k=1;k<=Output;k++) if(paramsSeen[k]<2) {log<<"Need two parameter samples for "<<kinds[k]<<std::endl;++failed;}
         return failed?121:0;
     }
@@ -787,7 +771,19 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int show) {
         if(!pickFocus(.5f,.5f,hit) || std::abs(hit[2]+1)>.05f || pickFocus(.01f,.01f,hit)) return 146;
         if(!openTemplate("Halo.project")) return 109;
     } else if(test) {
+        // File > New is an untitled, editable showcase. Completely New has no nodes.
         Project fresh=newGraph(),other;
+        newScene();
+        if(!path.empty() || dirty || project.gpu[16].kind!=Spotlight ||
+           !applyGpu(project) || !preview(cursor,project.evaluate(cursor).data(),0,nullptr,live)) return 147;
+        newScene(true);
+        if(!path.empty() || dirty || !sameDocument(project,Project{}) ||
+           !applyGpu(project) || !preview(cursor,project.evaluate(cursor).data(),0,nullptr,live)) return 148;
+        createOp(project,0,Spotlight);
+        createOp(project,1,Directional);
+        if(!applyGpu(project,true)) return 149;
+        createOp(project,2,Spotlight);
+        if(applyGpu(project,true)) return 150;
         for(int mode=0;mode<3;mode++) {
             fresh.dofQuality=mode;
             if(!fresh.write(".build-cache/dof.project") || !other.read(".build-cache/dof.project") ||
@@ -837,7 +833,6 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int show) {
             if(sample(3)!=hit) return 28;
             previewWire(0);
             if(sample(3)!=hit) return 29;
-            if(wireCubes && !load("projects/Strata.project")) return 30;
         }
         cursor=wireframe?2.45f:3.88f;selectCell(GCols+1);shaderOpen=inspectShader;if(inspectPost) for(int i=0;i<GGrid;i++) if(project.gpu[i].kind==FxBloom) {selectCell(i);break;}
         if(testHelp) {
@@ -984,7 +979,9 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int show) {
             for(unsigned y=0;y<desc.Height;y++) out.write(static_cast<char*>(map.pData)+y*map.RowPitch,desc.Width*4);
             ctx->Unmap(staging,0);staging->Release();tex->Release();
             if(!out) return 9;
-            if(!project.read("src/examples/example.project") || project.evaluate(7)[2]<=1) return 12;
+            project=Project::initial();
+            project.grid[5].amount=1;
+            if(project.evaluate(7)[2]<=1) return 12;
             project.grid[5].amount=2;
             Project copy;
             if(!project.write(".build-cache/test.project") || !copy.read(".build-cache/test.project") ||

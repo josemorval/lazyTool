@@ -168,7 +168,7 @@ struct Project {
             if(i<0 || i>=GSize || p.gpu[i].kind || !(file>>std::quoted(name)) || name.size()>31) return false;
             std::copy(name.begin(),name.end(),p.resource[i].begin());
             auto& op=p.gpu[i];
-            if(!(file>>op.kind>>op.count>>p.muted[i]) || op.kind<0 || op.kind>=GEnd) return false;
+            if(!(file>>op.kind>>op.count>>p.muted[i]) || op.kind<0 || op.kind==24 || op.kind>=GEnd) return false;
             if(!op.kind || (i>=GGrid)!=(op.kind==Camera)) return false;
             if(op.kind==Camera && (!(file>>op.ease) || op.ease<0 || op.ease>2)) return false;
             for(float& a:op.arg) if(!(file>>a) || !std::isfinite(a)) return false;
