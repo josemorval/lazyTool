@@ -11,7 +11,7 @@ Open a linked project with **Ctrl+O** and use **Ctrl+Shift+S** to save your own 
 | [03 Atlas](03%20Atlas%20-%20Texture%20and%20canvas.project) | Textures and layers | **C1** | Inspect the height field in A1 and paper in B1. Change Levels in C1 to see how one field drives color and contour lines. |
 | [04 Prism](04%20Prism%20-%20Image%20post%20and%20snapshot.project) | Before and after | **A4** | Move Split across the image. Compare the A2 snapshot on the left with the A3 channel offset on the right. |
 | [05 Transit](05%20Transit%20-%20Camera%20curves%20and%20cues.project) | Camera and cues | **A2** | Follow the X signal through Params. Compare the opening camera spline with the cut at 7.5 seconds. |
-| [06 Loom](06%20Loom%20-%20Ribbon%20curves.project) | Ribbon geometry | **A2** | Change Twists and reduce the segment count from 360 to 16. Compare Width in pixels with Amplitude in world space. |
+| [06 Ribbons](06%20Ribbons%20-%20Ribbon%20curves.project) | Ribbon geometry | **A2** | Change Twists and reduce the segment count from 360 to 16. Compare Width in pixels with Amplitude in world space. |
 | [07 Comets](07%20Comets%20-%20Analytic%20trails.project) | Analytic trails | **A5** | Change Seconds and scrub the timeline. A3 evaluates the orbit now and A5 evaluates the same function at earlier times. |
 | [08 Sparks](08%20Sparks%20-%20Particles%20and%20feedback.project) | Particle history | **A2** | Increase Shutter to stretch the sparks. Compare particle age in A1 with the embers recycled by B2. |
 | [09 Seeds](09%20Seeds%20-%20Dispatch%20store%20and%20recall.project) | Named buffers | **B2** | Change Phase. A2 saves the original seeds, B1 recalls the whole buffer and C1 reads every twentieth item. |

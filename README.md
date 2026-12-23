@@ -175,4 +175,4 @@ Press **F7**. The player and video each have their own resolution selector, from
 | **Export C and HLSL source** | A separate source directory with a rebuild script alongside the executable. |
 | **Export MP4** | A silent H.264 render in `build/exports` at 1–60 fps. Requires FFmpeg with `libx264` on PATH. The worker takes a snapshot so you can keep editing. |
 
-[Export settings and command line](docs/export.md) · [Build, tests and local MCP](docs/development.md) · [Loom audio editor](src/loom/README.md)
+[Export settings and command line](docs/export.md) · [Build, tests and local MCP](docs/development.md)

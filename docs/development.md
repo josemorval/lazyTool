@@ -1,6 +1,6 @@
 # Development
 
-[Home](../README.md) · [Export](export.md) · [Loom audio tool](../src/loom/README.md)
+[Home](../README.md) · [Export](export.md)
 
 ## Build on Windows
 
@@ -10,7 +10,6 @@ Install Visual Studio with the C++ desktop workload, x86 MSVC tools and a Window
 | --- | --- |
 | `.\build_editor.bat` | Builds `build/lazytool.exe` and caches the UI library under `.build-cache`. |
 | `.\build.bat` | Builds the editor and the players listed in `scenes` in `src/editor/main.cpp`. |
-| `.\build_loom.bat` | Builds the separate `build/Loom.exe` audio editor. |
 
 Keep the editor in `build`. It resolves shader sources and projects relative to the parent directory. Exported players are self-contained.
 
