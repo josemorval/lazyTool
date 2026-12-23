@@ -1,0 +1,67 @@
+STRATA11 12000 0
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 "" 6 0 0 176 1.2 0 0 0 0 0 0 "// @params Rings|Spin
+// @help Use the polar angle to bend concentric rings. The HDR peaks feed bloom.
+float2 p = (uv - .5) * float2(1.778, 1);
+float a = atan2(p.y, p.x);
+float d = length(p) + .036 * sin(5 * a + time * k.y);
+float stripe = pow(.5 + .5 * cos(k.x * d - time * 2), 9);
+float3 tint =
+    lerp(float3(.008, .53, 1.6), float3(2, .075, .035), .5 + .5 * sin(3 * a + time));
+return tint * stripe * smoothstep(.13, .21, d) * (1 - smoothstep(.37, .48, d));"
+8 "clean" 20 0 0 0 0 0 0 0 0 0 0 ""
+16 "" 8 0 0 0.025 42 0 0 0 0 0 0 "// @params Offset|Stripes
+// @help Offset red and blue in opposite directions and keep the original green sample.
+float shift = k.x * (.4 + sin(floor(uv.y * k.y) * 8 + time));
+float2 dx = float2(shift, 0);
+return float3(inputFrame.SampleLevel(linearClamp, uv + dx, 0).r, color.g,
+              inputFrame.SampleLevel(linearClamp, uv - dx, 0).b);"
+24 "" 8 0 0 0.5 0.38 0 0 0 0 0 0 "// @params Split|Scanlines
+// @help Move Split to compare the original snapshot on the left with the filtered scene on the right.
+float3 clean = tex_clean.SampleLevel(linearClamp, uv, 0).rgb;
+float lines = 1 - k.y * (.5 + .5 * sin(uv.y * 2 * PI * 240));
+if (abs(uv.x - k.x) < .001)
+    return 1;
+return uv.x < k.x ? clean : color * lines;"
+-1
+0 0 1 1 .37 .83 .52 .72 0 0 0 .28 0 1 .18 1 1 0 .21 .008 .13 0 0 .5 0 1 0 0
+0
+STAGE 0 "Signal"
+STAGE 8 "Save clean HDR"
+STAGE 16 "Channel prism"
+STAGE 24 "Compare"

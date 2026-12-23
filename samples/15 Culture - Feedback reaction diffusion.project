@@ -1,0 +1,105 @@
+STRATA11 12000 0
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+4 "" 12 0 0 0 0 0 0 0 0 0 0 "// @help Wrap any integer coordinate onto the tile. The solver and the sampler share this layout.
+uint cellAt(uint x, uint y) { return (y % 256) * 256 + (x % 256); }"
+0 "" 17 65536 0 0 0 0 0 0 0 0 0 "// @help Store two concentrations in color.rg. Rewind to plant new circular seeds.
+// The event below writes its final result back into this same persistent buffer.
+if (reset) {
+    float2 p = (float2(id % 256, id / 256) + .5) / 256;
+    float2 q = frac(p * 8) - .5;
+    float b = 1 - smoothstep(.123, .22, length(q));
+    item.pos = float3(p, 0);
+    item.color = float3(1 - b * .6, b * (.6 + .38 * hash(id)), 0);
+    item.size = 1;
+    item.angle = 0;
+}
+item.angle = min(.95, dt * 32);"
+8 "react" 23 8 0 0 0 0 0 1 0 0 0 ""
+16 "chem" 14 0 0 0 0 0 0 0 0 0 0 ""
+3 "react" 22 0 0 0 0 0 0 0 0 0 0 ""
+11 "" 3 0 0 0.034 0.061 0.16 0.08 0 0 0 0 "// @params Feed|Kill|Diffusion A|Diffusion B
+// @help Four neighbors wrap across the image edges. Small changes to Feed and Kill alter the pattern.
+uint x = id % 256, y = id / 256;
+float2 c = item.color.rg;
+float2 lap = source[cellAt(x + 1, y)].color.rg + source[cellAt(x + 255, y)].color.rg +
+             source[cellAt(x, y + 1)].color.rg + source[cellAt(x, y + 255)].color.rg - 4 * c;
+float rate = c.x * c.y * c.y;
+float2 change = k.zw * lap + float2(k.x * (1 - c.x) - rate, rate - (k.x + k.y) * c.y);
+item.color.rg = saturate(c + item.angle * change);"
+1 "chem" 15 0 0 0 0 0 0 0 0 0 0 ""
+9 "" 3 0 0 1.24 0.019 0 0 0 0 0 0 "// @params Height|Radius
+// @help Turn concentration B into height. Indirect removes the inactive background.
+float b = item.color.g;
+item.pos = float3((item.pos.x - .5) * 6, b *k.x - .48, (item.pos.y - .5) * 6);
+item.color = lerp(float3(.012, .13, .22), float3(.08, 1.08, .74), b);
+item.size = b > .05 ? k.y : 0;"
+17 "" 1 4 0 0 0 0 0 0 0 0 0 "// @help The same unit sphere is scaled by every Item. Inspect the mesh with F3.
+return sphere(uv);"
+25 "" 21 0 0 0 0 0 0 0 0 0 0 ""
+2 "" 16 4096 0 0 0 0 0 0 0 0 0 "// @help Read every fourth cell on each axis to build a dim reference plane.
+uint index = cellAt((id % 64) * 4, (id / 64) * 4);
+Item dotItem = buf_chem[index];
+dotItem.pos = float3((dotItem.pos.x - .5) * 6, -.52, (dotItem.pos.y - .5) * 6);
+dotItem.color = float3(.034, .12, .19);
+dotItem.size = .014;
+result[id] = dotItem;"
+10 "" 1 4 0 0 0 0 0 0 0 0 0 "// @help The same unit sphere is scaled by every Item. Inspect the mesh with F3.
+return sphere(uv);"
+18 "" 5 0 0 0 0 0 0 0 0 0 0 ""
+7 "" 6 0 0 0 0 0 0 0 0 0 0 "// @help Mix a dark horizon and a cool halo in normalized screen space.
+float2 q = uv - float2(.48, .43);
+return float3(.003, .005, .014) + float3(.024, .045, .086) * exp(-9 * dot(q, q));"
+256 "" 9 0 0 2 5.2 0.37 5.6 1.98 0 0 0 0 ""
+-1
+0 0 1 1 .37 .83 .52 .72 0 0 0 .28 0 1 .18 1 1 0 .21 .008 .13 0 0 .5 0 1 0 0
+0
+STAGE 4 "Periodic cells"
+STAGE 0 "Chemical field"
+STAGE 8 "Integrate"
+STAGE 16 "Publish field"
+STAGE 3 "Reaction"
+STAGE 11 "Gray Scott"
+STAGE 1 "Recover field"
+STAGE 9 "Cell placement"
+STAGE 17 "Round mesh"
+STAGE 25 "Active cells"
+STAGE 2 "Grid sampler"
+STAGE 10 "Round mesh"
+STAGE 18 "Draw copies"
+STAGE 7 "Midnight"
+STAGE 256 "View"

@@ -1,0 +1,247 @@
+STRATA11 120000 6
+1 0 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+4 0 0 0.5 1
+2 0 1 0.5 1
+4 1 0.319999993 0.5 1
+5 0 1 0.5 1
+5 1 1 0.5 1
+5 2 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 3 1 0.5 1
+5 4 1 0.5 1
+5 5 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 6 1 0.5 1
+5 7 1 0.5 1
+5 8 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 9 1 0.5 1
+5 10 1 0.5 1
+0 0 1 0.5 1
+1 7 12
+1 27 12
+1 47 12
+1 67 12
+1 87 12
+1 107 12
+0 "" 12 0 0 1 0 0 0 0 0 0 0 "// @help Shared time envelopes coordinate the two banks of glass, the background and the light strips.
+// PRISMA / ABYSS
+float drift() {
+    return time * .75;
+}
+
+float beat() {
+    return .16 * time + .13 * sin(time * .27);
+}
+
+float hit() {
+    return .45 + .32 * sin(time * .33) + .19 * sin(.151 * time + .5);
+}
+
+float gate(float a, float b) {
+    return smoothstep(a, a + 1.6, drift()) * (1 - smoothstep(b - 1.6, b, drift()));
+}
+float3 inkColor(float i) {
+    i = floor(i) % 6;
+    return i < 1   ? float3(1, .018, .002)
+           : i < 2 ? float3(1, .18, .005)
+           : i < 3 ? float3(1, .74, .15)
+           : i < 4 ? float3(.98, .81, .48)
+           : i < 5 ? float3(.008, .53, .61)
+                   : float3(.006, .12, .31);
+}
+float3 spectrum(float u) {
+    float3 v = .5 + .5 * cos(6.283 * (u + float3(0, .71, .47)));
+    return v * v;
+}
+float3 stripes(float x, float phase) {
+    float f = x * 6;
+    float edge = min(frac(f), 1 - frac(f));
+    float mask = smoothstep(.03, .055, edge) * step(0, x) * step(x, .99999);
+    return inkColor(clamp(f, 0, 5)) * mask * (.72 + .28 * cos(phase + floor(f) * .72));
+}"
+1 "Prism" 22 0 0 1 0 0 0 0 0 0 0 ""
+2 "" 2 25 0 -1 1 0 0 0 0 0 0 "// @params Side|Twist
+// @help Place the left bank of panels. Side selects the bank and Twist changes the rotation along it.
+float x = (id % 5) + .5, y = (id / 5) - 2.;
+float s = (drift() - 30) * .49;
+float reveal = gate(29.5 + x * .29, 45.55 - x * .19);
+item.pos = float3(k.x * x * .94, y * .59, .52 * sin(.83 * s + x * .86 + y * .5));
+item.size = .265 * reveal;
+item.angle = k.x * (.52 + .71 * sin(s * .91 + y * .58 + x * .55) * k.y);
+item.color = float3(.075 * x + .065 * y + .12 * sin(.8 * s), .27, .06);"
+3 "" 2 25 0 1 1 0 0 0 0 0 0 "// @params Side|Twist
+// @help Place the right bank of panels. Match Twist to the other bank for symmetrical motion.
+float x = (id % 5) + .5, y = (id / 5) - 2.;
+float s = (drift() - 30) * .49;
+float reveal = gate(29.5 + x * .29, 45.55 - x * .19);
+item.pos = float3(k.x * x * .94, y * .59, .52 * sin(.83 * s + x * .86 + y * .5));
+item.size = .265 * reveal;
+item.angle = k.x * (.52 + .71 * sin(s * .91 + y * .58 + x * .55) * k.y);
+item.color = float3(.075 * x + .065 * y + .12 * sin(.8 * s), .27, .06);"
+4 "" 2 18 0 1 0 0 0 0 0 0 0 "float g = gate(59.3, 75.6);
+item.size = g;
+item.color = inkColor(id % 6) * g;
+item.angle = id * 2 * PI / count;"
+5 "print" 20 0 0 1 0 0 0 0 0 0 0 ""
+8 "glass" 19 512 0 1 0 0 0 0 0 0 0 "// @params Saturation
+// @help Bake a color lookup table for the glass. Lower Saturation to move the highlights toward grey.
+float3 a = spectrum(.58 * uv.x + .14 * uv.y + .06 * sin(drift() * .45));
+return lerp(.5, a, k.x) * (.13 + 1.5 * uv.y);"
+9 "" 1 8 0 1 0 0 0 0 0 0 0 "float2 q = uv * 2 - 1;
+return float3(q.x * 1.72, q.y, .22 * cos(q.x * 1.57));"
+10 "Prism" 23 0 0 1 0 0 0 0 0 0 0 ""
+11 "Prism" 23 0 0 1 0 0 0 0 0 0 0 ""
+12 "" 13 240 0 3.4000001 0.519999981 0 0 0 0 0 0 "// @params Width|Twist
+// @help The strip follows u from root to tip. Width is measured in screen pixels and Twist changes its winding.
+float s = (drift() - 60) * .44;
+float a = item.angle + u * PI * 2 + k.y * sin(s * .6 + u * 6.283);
+float r = 1.28 + .47 * cos(a * 3 + u * 12.566 + s);
+float3 p = float3(cos(a) * r, sin(a) * r, 1.2 * sin(2 * a + s * .55));
+p.xz = turn(p.xz, s * .36);
+p.xy = turn(p.xy, s * .32);
+width = k.x * (.8 + .2 * sin(beat() * PI)) * item.size;
+light = item.color * (.4 + 1.5 * pow(abs(cos(3.14159 * u - s)), 10));
+return p;"
+13 "" 8 0 0 0.00400000019 1 0 0 0 0 0 0 "// @params Fringe|Contrast
+// @help Sample the rendered scene before the final grade. Lower the fringe to keep color channels aligned.
+float2 p = uv - .5;
+float2 d = k.x * p * (.18 + dot(p, p)) * (1 + hit());
+color.r = tex_print.SampleLevel(linearClamp, uv + d, 0).r;
+color.b = tex_print.SampleLevel(linearClamp, uv - d, 0).b;
+// Suspended dust in three focal planes
+float specks = 0;
+for (int j = 0; j < 3; j++) {
+    float2 q =
+        uv * float2(28, 16) * (1 + j * .73) + float2(.021 * time, .034 * time) * (j + 1);
+    float2 cell = floor(q);
+    float seed = hash(dot(cell, float2(17, 61)) + j);
+    float2 ofs = frac(q) - .5 - .32 * sin(float2(37, 71) * seed + time * .095);
+    float d2 = dot(ofs, ofs);
+    specks += step(.80, seed) * (.45 + .44 * sin(222 * seed + time * .25)) *
+              exp(-d2 * (150 + 270 * j));
+}
+float3 glint = float3(.16, .27, .39) * specks * (.28 + gate(57, 78));
+return color * k.y + glint;"
+16 "" 6 0 0 1 1 0 0 0 0 0 0 "// @params Exposure|Spread
+// @help Distance from the center controls the background falloff. Change the two colors to isolate the silhouette.
+float2 p = (uv - .5) * float2(1.77778, 1);
+float t = drift(), b = beat(), kick = hit();
+float vign = exp(-2.8 * dot(p, p));
+float fog = .5 + .5 * sin(p.x * 3.4 + sin(p.y * 6 + time * .09) + time * .077);
+float3 dark = float3(.001, .002, .006) + float3(.004, .012, .026) * fog * vign;
+float3 c = dark;
+if (t < 16) {
+    float2 q = turn(p, .08 * sin(.63 * t) * smoothstep(3, 10, t));
+    float y = q.y - .15 + .07 * sin(t * .71);
+    float fold = .5 * (y + sqrt(y * y + .001));
+    float w = k.y * (.17 + .053 * sin(t * .63) + fold * (1.15 + .45 * sin(t * .86)));
+    float x = (q.x + .12 * sin(1.8 * y + t * .65) * smoothstep(1, 6, t)) / (2 * w) + .5;
+    float wave = frac(.7 * y - .073 * time);
+    float3 road =
+        stripes(x, t) * (.9 + .16 * kick + 1.8 * exp(-190 * pow(abs(wave - .5), 2)));
+    c += road * smoothstep(0, 2.1, t) * (1 - smoothstep(13.7, 15.7, t));
+}
+if (t > 13 && t < 31) {
+    float s = (t - 15) * .51;
+    float2 q = turn(p, .55 * sin(.48 * s) + .18 * s);
+    q.x += .22 * cos(s * .59);
+    q.y += .16 * sin(s * .86);
+    float angle = atan2(q.y, q.x);
+    float r = length(q);
+    float f = r - .32 - .10 * cos(3 * angle + s * .94) - .065 * sin(2 * angle - s);
+    float w = .27 + .08 * sin(.65 * s);
+    float3 ring =
+        stripes(f / w + .5, angle * 2 + s) * (.7 + .6 * pow(abs(cos(angle - s)), 6));
+    float3 echo = stripes((f - .44) / w + .5, s - angle) * .72;
+    c += (ring + echo + float3(.036, .001, .005) * exp(-4 * r)) * gate(13, 31);
+}
+if (t > 29 && t < 46) {
+    float2 q = p;
+    float z = frac(q.x * 8 + .5 + .2 * cos(t));
+    float3 grad =
+        tex_glass.SampleLevel(linearClamp, float2(saturate(uv.y + .28 * z - .14), z), 0).rgb;
+    c += grad * gate(29, 46) * (.035 + .23 * (1 - gate(31, 44)));
+}
+if (t > 44 && t < 61) {
+    float s = (t - 45) * .55;
+    float2 q = turn(p, .2 * cos(.6 * s));
+    q.x += .16 * sin(s * .8);
+    float h = q.y - abs(q.x) * (.65 + .25 * sin(s * .62));
+    float f = frac(h * (2.35 + .55 * sin(.52 * s)) + b * .125);
+    float v = frac(abs(q.x) * .58 + .35 * f + .1 * sin(s));
+    float3 fold =
+        lerp(float3(.005, .04, .16), float3(.004, .54, .75), smoothstep(.06, .3, v));
+    fold = lerp(fold, float3(1, .41, .035), smoothstep(.3, .53, v));
+    fold = lerp(fold, float3(.94, .018, .004), smoothstep(.53, .8, v));
+    c += fold * pow(f, 2.8) * (1 + .26 * kick) * gate(44, 61);
+}
+if (t > 59 && t < 76) {
+    float2 q = turn(p, .35 * t);
+    c += .055 * spectrum(.65 + q.x * .4) * exp(-6 * length(q)) * gate(59, 76);
+}
+if (t > 74) {
+    float s = t - 75;
+    float2 q = turn(p, .4 * sin(.55 * s));
+    float v = max(abs(q.x) * .76, abs(q.y)) + .08 * sin(q.x * 4 + s);
+    float f = frac(v * 8 - b * .125);
+    float3 stairs =
+        lerp(float3(.16, .002, .001), float3(1, .56, .05), pow(f, 1.8)) * exp(-1.6 * v);
+    float2 g = p + float2(.26 * cos(s * .61), .22 * sin(s));
+    float3 field = spectrum(.53 * g.x + .37 * g.y + .08 * sin(s)) * exp(-2 * dot(g, g));
+    float3 last = stripes(.5 + p.x / (.48 + max(p.y - .16, 0) * 2), s);
+    c += lerp(lerp(stairs, field, smoothstep(3, 8, s)), last, smoothstep(9, 13, s)) *
+         gate(74, 91);
+}
+return c * k.x;"
+17 "" 4 0 0 1 0 0 0 0 0 0 0 "// @help Look up the glass palette at the surface UV and modulate it with the tint of this instance.
+float3 glass =
+    tex_glass
+        .SampleLevel(linearClamp, float2(frac(.65 * uv.x + .3 * uv.y + color.x), uv.y), 0)
+        .rgb;
+float edge = min(min(uv.x, 1 - uv.x), min(uv.y, 1 - uv.y));
+return (glass + .8 * exp(-130 * edge) * color) * (.32 + pow(abs(dot(n, v)), 2));"
+25 "" 21 0 0 1 0 0 0 0 0 0 0 ""
+256 "" 9 0 0 0 6 0 0 2 0 0 0 0 ""
+257 "" 9 20000 0 0 6 0 0 2 0 0 0 0 ""
+258 "" 9 40000 0 0 6 0 0 2.45000005 0 0 0 0 ""
+259 "" 9 50000 0 0 6 0 0 2.45000005 0 0 0 0 ""
+260 "" 9 60000 0 0 6 0 0 2 0 0 0 0 ""
+261 "" 9 80000 0 0 5.5 0.200000003 0.300000012 2.25 0 0 0 0 ""
+262 "" 9 90000 0 0 5.5 0.200000003 0.300000012 2.25 0 0 0 0 ""
+263 "" 9 100000 0 0 6 0 0 2 0 0 0 0 ""
+-1
+0 0 1 1 0.289999992 0.680000007 0.449999988 0.730000019 0.219999999 0.0500000007 0.119999997 0.119999997 1 1 0.180000007 1 1.12 0 0.280000001 0.0170000009 0.119999997 0 0 0.5 0 1 0 0
+0
+STAGE 0 "Timing"
+STAGE 1 "Glass pass"
+STAGE 2 "Left array"
+STAGE 3 "Right array"
+STAGE 4 "Strand roots"
+STAGE 5 "HDR capture"
+STAGE 8 "Glass palette"
+STAGE 9 "Glass mesh"
+STAGE 10 "Left glass"
+STAGE 11 "Right glass"
+STAGE 12 "Light strips"
+STAGE 13 "Lens finish"
+STAGE 16 "Sky gradient"
+STAGE 17 "Glass tint"
+STAGE 25 "Draw glass"

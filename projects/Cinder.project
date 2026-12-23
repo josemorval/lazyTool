@@ -1,0 +1,453 @@
+STRATA11 22000 0
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 "" 12 0 0 0 0 0 0 0 0 0 0 "// @help Shared by A2, D2, A4, A5, B3 and C2. Keep the lattice side cubed equal to the A2 item count.
+// 3D Eulerian lattice, packed in Item (32 bytes per voxel).
+// pos = velocity, size = density, color.x = heat, color.y = pressure, color.z = curl magnitude,
+// angle = divergence during pressure solve, then cached key-light transmittance (in the render buffer).
+#define SMOKE_SIDE 128
+#define SMOKE_H (6.0 / SMOKE_SIDE)
+static const float3 smLo = float3(-3, 0, -3);
+static const float3 smHi = float3(3, 6, 3);
+static const float3 smLight = float3(-.5715476, .5715476, .588357);
+uint smIndex(int3 c) {
+    c = clamp(c, 0, SMOKE_SIDE - 1);
+    return (uint)(c.x + SMOKE_SIDE * (c.y + SMOKE_SIDE * c.z));
+}
+int3 smCell(uint id) {
+    return int3(id % SMOKE_SIDE, (id / SMOKE_SIDE) % SMOKE_SIDE, id / (SMOKE_SIDE * SMOKE_SIDE));
+}
+float3 smWorld(int3 c) { return smLo + (float3(c) + .5) * SMOKE_H; }
+float3 smGrid(float3 p) { return (p - smLo) / SMOKE_H - .5; }
+bool smInside(float3 p) { return all(p >= smLo) && all(p <= smHi); }
+float smExit(float3 p, float3 dir) {
+    float3 safe = lerp(-1.0, 1.0, step(0, dir)) * max(abs(dir), .00001);
+    float3 f = max((smLo - p) / safe, (smHi - p) / safe);
+    return max(0, min(f.x, min(f.y, f.z)));
+}
+// Manual trilinear interpolation: StructuredBuffer has no hardware filtering.
+Item smAdvect(float3 q) {
+    q = clamp(q, 0.0, (float)(SMOKE_SIDE - 1));
+    int3 b = (int3)floor(q);
+    float3 f = frac(q);
+    Item a = (Item)0;
+    [unroll] for (int j = 0; j < 8; j++) {
+        int3 o = int3(j & 1, (j >> 1) & 1, (j >> 2) & 1);
+        float3 w = lerp(1 - f, f, float3(o));
+        float s = w.x * w.y * w.z;
+        Item b0 = source[smIndex(b + o)];
+        a.pos += b0.pos * s;
+        a.size += b0.size * s;
+        a.color.x += b0.color.x * s;
+    }
+    return a;
+}
+// RK4 backtrace; positions here are in voxel coordinates.
+float3 smTrace(float3 x, float3 v, float h) {
+    float a = h / SMOKE_H;
+    if (dot(v, v) < .0004)
+        return x - v * a;
+    float3 v2 = smAdvect(x - .5 * a * v).pos;
+    float3 v3 = smAdvect(x - .5 * a * v2).pos;
+    float3 v4 = smAdvect(x - a * v3).pos;
+    return x - a * (v + 2 * v2 + 2 * v3 + v4) / 6;
+}
+// Limited second-order scalar correction to counter interpolation diffusion.
+// This is not a full BFECC pass; keep the result within the departure stencil.
+float smSharpDensity(float3 q, float rho) {
+    q = clamp(q, 0.0, (float)(SMOKE_SIDE - 1));
+    int3 b = (int3)floor(q);
+    float3 f = frac(q);
+    float lo = 1e9, hi = 0;
+    [unroll] for (int j = 0; j < 8; j++) {
+        float d = source[smIndex(b + int3(j & 1, (j >> 1) & 1, (j >> 2) & 1))].size;
+        lo = min(lo, d);
+        hi = max(hi, d);
+    }
+    int3 c = (int3)floor(q + .5);
+    float d0 = source[smIndex(c)].size;
+    float3 dd =
+        float3(source[smIndex(c + int3(1, 0, 0))].size + source[smIndex(c - int3(1, 0, 0))].size,
+               source[smIndex(c + int3(0, 1, 0))].size + source[smIndex(c - int3(0, 1, 0))].size,
+               source[smIndex(c + int3(0, 0, 1))].size + source[smIndex(c - int3(0, 0, 1))].size) -
+        2 * d0;
+    return clamp(rho - .36 * dot(f * (1 - f), dd), max(0, lo), hi);
+}
+static const float3 smFill = float3(.7071068, .5656854, -.4242641);
+float smHG(float mu, float g) { return (1 - g * g) * pow(max(.025, 1 + g * g - 2 * g * mu), -1.5); }
+float4 smSample(float3 p) {
+    float3 q = clamp(smGrid(p), 0.0, (float)(SMOKE_SIDE - 1));
+    int3 b = (int3)floor(q);
+    float3 f = frac(q);
+    float4 a = 0;
+    [unroll] for (int j = 0; j < 8; j++) {
+        int3 o = int3(j & 1, (j >> 1) & 1, (j >> 2) & 1);
+        float3 w = lerp(1 - f, f, float3(o));
+        Item v0 = buf_smoke[smIndex(b + o)];
+        a += float4(v0.size, v0.color.x, v0.angle, v0.color.z) * (w.x * w.y * w.z);
+    }
+    return a;
+}
+// Analytic solenoidal turbulence: each component is independent of its own axis.
+float3 smEddy(float3 p, float t) {
+    float3 a = p * 2.7 + float3(.37, -.63, .24) * t;
+    float3 b = p * 6.4 + float3(-.44, .32, .55) * t;
+    return float3(sin(a.y) + cos(a.z), sin(a.z) + cos(a.x), sin(a.x) + cos(a.y)) * .57 +
+           float3(cos(b.y) - sin(b.z), cos(b.z) - sin(b.x), cos(b.x) - sin(b.y)) * .24;
+}
+
+// Aperiodic value noise; no external textures. Used once per occupied voxel.
+float smHash3(float3 p) {
+    p = frac(p * float3(.1031, .1030, .0973));
+    p += dot(p, p.yxz + 33.33);
+    return frac((p.x + p.y) * p.z);
+}
+float smNoise(float3 p) {
+    float3 i = floor(p), f = frac(p);
+    f = f * f * (3 - 2 * f);
+    float a = lerp(smHash3(i), smHash3(i + float3(1, 0, 0)), f.x);
+    float b = lerp(smHash3(i + float3(0, 1, 0)), smHash3(i + float3(1, 1, 0)), f.x);
+    float c = lerp(smHash3(i + float3(0, 0, 1)), smHash3(i + float3(1, 0, 1)), f.x);
+    float d = lerp(smHash3(i + float3(0, 1, 1)), smHash3(i + 1), f.x);
+    return lerp(lerp(a, b, f.y), lerp(c, d, f.y), f.z);
+}
+float3 smRotateNoise(float3 p) {
+    return float3(dot(p, float3(0, .8, .6)), dot(p, float3(-.8, .36, -.48)),
+                  dot(p, float3(-.6, -.48, .64)));
+}
+float smFbm(float3 p) {
+    float n = .52 * smNoise(p);
+    p = smRotateNoise(p) * 2.03 + 17.1;
+    n += .27 * smNoise(p);
+    p = smRotateNoise(p) * 2.01 + 13.7;
+    n += .14 * smNoise(p);
+    p = smRotateNoise(p) * 2.04 + 19.2;
+    n += .07 * smNoise(p);
+    return n;
+}
+
+float smDensityPoint(float3 p) {
+    if (!smInside(p))
+        return 0;
+    return max(0, smSample(p).x);
+}"
+1 "" 1 3 0 0 0 0 0 0 0 0 0 "// @help An XZ plane at floor level. B2 scales it beyond the horizon fade.
+return float3(uv.x * 2 - 1, 0, uv.y * 2 - 1);"
+2 "" 6 0 0 0 0 0 0 0 0 0 0 "// @help Low studio horizon, behind both the ground and the participating medium.
+float halo = exp(-7 * dot(uv - .5, uv - .5));
+return float3(.004, .008, .016) + float3(.028, .052, .086) * halo;"
+8 "" 17 2097152 0 2.45 2.45 0.20 1.40 0 0 0 0 "// @params Buoyancy|Vorticity|Dissipation|Emission
+// @help RK4 advection, bounded density correction, curl confinement. A3 projects this velocity and writes it back. Play from zero.
+int3 c = smCell(id);
+float3 p = smWorld(c);
+float h = min(max(dt, 0.0), .04);
+// Seed a rising vortex cap when seeking. This also makes a paused preview useful.
+// Once time advances all transport comes from the previous projected field.
+if (reset) {
+    item = (Item)0;
+    h = .016;
+    float3 offset = smEddy(p * 1.35, time * .21) * .14;
+    float3 r = p + offset - float3(0, 2.1, 0);
+    float radius = length(r.xz);
+    float ring = length(float2(radius - .57, r.y));
+    float stem = length(float2(radius, max(0, p.y - 2.0)));
+    float billows = smFbm(p * 2.7 + offset * 2);
+    float seed = 1 - smoothstep(.22, .58, min(stem, ring) - .55 * (billows - .5));
+    item.size = seed * (.42 + billows) * max(0, k.w) * smoothstep(.02, .33, p.y);
+    item.pos.y = 1.5 * seed;
+    item.pos.xz = r.xz * r.y * 4 * exp(-5 * ring * ring);
+    item.color.x = seed * 1.65 * exp(-p.y * .7);
+} else {
+    Item xm = source[smIndex(c - int3(1, 0, 0))], xp = source[smIndex(c + int3(1, 0, 0))];
+    Item ym = source[smIndex(c - int3(0, 1, 0))], yp = source[smIndex(c + int3(0, 1, 0))];
+    Item zm = source[smIndex(c - int3(0, 0, 1))], zp = source[smIndex(c + int3(0, 0, 1))];
+    float3 q = smTrace(float3(c), item.pos, h);
+    Item a = smAdvect(q);
+    // Retain a fraction of the last pressure solution as an initial guess.
+    item.color.y *= .82;
+    item.pos = a.pos * exp(-h * .17);
+    // Curl of the old velocity field; gradient of the previous curl magnitude.
+    float3 dx = (xp.pos - xm.pos) * (.5 / SMOKE_H);
+    float3 dy = (yp.pos - ym.pos) * (.5 / SMOKE_H);
+    float3 dz = (zp.pos - zm.pos) * (.5 / SMOKE_H);
+    float3 omega = float3(dy.z - dz.y, dz.x - dx.z, dx.y - dy.x);
+    float3 eta = float3(xp.color.z - xm.color.z, yp.color.z - ym.color.z, zp.color.z - zm.color.z);
+    eta *= rsqrt(max(dot(eta, eta), 1e-6));
+    float3 vort = cross(eta, omega) * (SMOKE_H * max(0, k.y) * 1.3);
+    vort *= min(1.0, 4.0 / max(.001, length(vort)));
+    item.pos += h * vort * saturate(a.size * 3 + a.color.x);
+    item.color.z = min(160.0, length(omega));
+    float rho = a.size;
+    if (rho > .0005)
+        rho = smSharpDensity(q, rho);
+    item.size = max(0, rho) * exp(-h * max(.005, k.z));
+    item.color.x = max(0, a.color.x) * exp(-h * .57);
+}
+// A broad compact source with intermittent radial momentum; creates rolling billows.
+float3 center = float3(.10 * sin(time * 1.1), .18, .08 * cos(time * .91));
+float3 d = p - center;
+// Vary the nozzle footprint slowly: a wider puff detaches behind each fast jet.
+float width = .49 + .13 * sin(time * 2.7 + .5 * sin(time * .8));
+float3 q0 = d / float3(width, .29, width);
+float jet = 1 - smoothstep(.15, 1.0, length(q0));
+float pulse = .68 + .32 * sin(time * 2.7 + .5 * sin(time * .8));
+if (jet > .0001) {
+    float rough = .65 + .70 * smNoise(p * 10 + float3(0, -time * .8, 0));
+    item.size = min(9.0, item.size + jet * h * 14 * max(0, k.w) * (.65 + .35 * pulse) * rough);
+    item.color.x = min(2.3, item.color.x + jet * h * 11.5);
+    float3 radial = d * rsqrt(max(.002, dot(d, d)));
+    item.pos += h * jet *
+                (float3(.18 * sin(time * 1.7), 4.0 + 2.2 * pulse, .14 * cos(time * 1.2)) +
+                 radial * (2.1 + 1.4 * pulse));
+}
+float active = saturate(item.size * 2 + .6 * item.color.x);
+// Boussinesq-style buoyancy: hot air rises, dense soot weighs it down.
+float lift = item.color.x * max(0, k.x) - .036 * item.size;
+float3 wind = smEddy(p, time * .65) * (.40 + .23 * max(0, k.y));
+float3 tiny = float3(sin(p.y * 10.8 + time * .9) - cos(p.z * 9.3 - time * .7),
+                     sin(p.z * 9.3 - time * .7) - cos(p.x * 11.1 + time * .9),
+                     sin(p.x * 11.1 + time * .9) - cos(p.y * 10.8 + time * .9));
+item.pos += h * (wind * (.12 + .88 * active) + tiny * .22 * active + float3(0, lift, 0));
+item.pos *= min(1.0, 3.8 / max(.001, length(item.pos)));
+float fade = (1 - smoothstep(2.25, 2.95, abs(p.x))) * (1 - smoothstep(2.25, 2.95, abs(p.z))) *
+             (1 - smoothstep(5.05, 5.95, p.y));
+item.size *= lerp(1, fade, saturate(h * 9));
+item.color.x *= lerp(1, fade, saturate(h * 9));
+if (c.y == 0)
+    item.pos.y = max(0, item.pos.y);
+if (c.x == 0 || c.x == SMOKE_SIDE - 1)
+    item.pos.x = 0;
+if (c.z == 0 || c.z == SMOKE_SIDE - 1)
+    item.pos.z = 0;
+item.angle = 0;"
+16 "projection" 23 18 0 1 0 0 0 1 0 0 0 ""
+3 "projection" 22 0 0 1 0 0 0 0 0 0 0 ""
+11 "" 3 0 0 .86 1 0 0 0 0 0 0 "// @params Relaxation|Projection gain|Unused|Unused
+// @help A3 repeats this kernel. First measure divergence, then solve pressure, finally correct the velocity.
+// pos stores outgoing face speeds. Pressure is scaled by dt / cell width.
+// The backward divergence and forward gradient compose the same 7-point
+// Laplacian we invert below. A dispatch boundary synchronizes ALL voxels.
+int3 c = smCell(id);
+int3 X = int3(1, 0, 0), Y = int3(0, 1, 0), Z = int3(0, 0, 1);
+Item left = source[smIndex(c - X)], below = source[smIndex(c - Y)], back = source[smIndex(c - Z)];
+float rightP = source[smIndex(c + X)].color.y;
+float topP = source[smIndex(c + Y)].color.y;
+float frontP = source[smIndex(c + Z)].color.y;
+if (loopIndex == 0) {
+    // No flow through the floor or sides. The roof vents to atmospheric pressure.
+    if (c.x == SMOKE_SIDE - 1)
+        item.pos.x = 0;
+    if (c.z == SMOKE_SIDE - 1)
+        item.pos.z = 0;
+    float3 incoming =
+        float3(c.x > 0 ? left.pos.x : 0, c.y > 0 ? below.pos.y : 0, c.z > 0 ? back.pos.z : 0);
+    item.angle = dot(item.pos - incoming, float3(1, 1, 1));
+}
+if (c.y == SMOKE_SIDE - 1)
+    topP = 0;
+if (loopIndex + 1 < loopCount) {
+    // Jacobi sweep: only pressure changes. Divergence stays fixed.
+    float neighborSum = left.color.y + below.color.y + back.color.y + rightP + topP + frontP;
+    float nextP = (neighborSum - item.angle) / 6;
+    item.color.y = lerp(item.color.y, nextP, saturate(k.x));
+} else if (loopCount > 1) {
+    // Use the completed pressure field, never a partial new sweep.
+    float3 gradient = float3(rightP, topP, frontP) - item.color.y;
+    item.pos -= gradient * saturate(k.y);
+}"
+
+9 "" 2 1 0 0 0 0 0 0 0 0 0 "// @help A single tile mesh covers the studio. The material computes the checks.
+item.pos = float3(0, -.015, 0);
+item.size = 24;
+item.angle = 0;
+item.color = 1;"
+10 "" 27 224 0 3.65 1.28 0.29 0.40 0 0 0 0 "// @params Extinction|Key light|Fill light|Anisotropy
+// @help Integrate absorption and scattering with two cached lights and stable jitter.
+float2 ndc = (uv * 2 - 1) * float2(1, -1) - sampleInfo.yz;
+float2 scr = ndc * float2(rightAspect.w, 1) / forwardLens.w;
+float3 ray = normalize(forwardLens.xyz + rightAspect.xyz * scr.x + upFocus.xyz * scr.y);
+float3 eye = eyeTime.xyz;
+float3 safe = lerp(-1.0, 1.0, step(0, ray)) * max(abs(ray), .00001);
+float3 a = (smLo - eye) / safe, b = (smHi - eye) / safe;
+float3 nearP = min(a, b), farP = max(a, b);
+float t0 = max(0, max(nearP.x, max(nearP.y, nearP.z)));
+float t1 = min(farP.x, min(farP.y, farP.z));
+float depth = inputFrame.SampleLevel(linearClamp, uv, 0).w;
+t1 = min(t1, depth / max(.001, dot(ray, forwardLens.xyz)));
+if (t1 <= t0)
+    return color;
+float ds = (t1 - t0) / max(1.0, passData.y);
+float2 pix = floor(uv * float2(1280, 720));
+float jitter = frac(52.9829189 * frac(dot(pix, float2(.06711056, .00583715))));
+float trans = 1;
+float3 radiance = 0;
+float g = clamp(k.w, -.85, .85);
+float phase = .82 * smHG(dot(ray, smLight), g) + .18 * smHG(dot(ray, smLight), -.24);
+float phaseFill = .8 * smHG(dot(ray, smFill), g * .55) + .2;
+[loop] for (int j = 0; j < (int)passData.y; j++) {
+    float3 p = eye + ray * (t0 + (j + jitter) * ds);
+    float4 field = smSample(p);
+    float rho = max(0, field.x);
+    if (rho > .0004) {
+        float opacity = 1 - exp(-rho * max(0, k.x) * ds);
+        float key = saturate(field.z), fill = saturate(field.w);
+        // Neutral smoke: albedo separates scattering from total extinction.
+        float3 albedo = float3(.91, .93, .96);
+        float3 direct = float3(1, .89, .76) * max(0, k.y) * key * phase;
+        direct += float3(.50, .70, 1) * max(0, k.z) * fill * phaseFill;
+        // Approximate wide-angle multiple scattering without another raymarch.
+        float3 bounce = float3(.65, .72, .86) *
+                        (.036 + .11 * pow(max(key, 1e-5), .35) + .075 * pow(max(fill, 1e-5), .35));
+        // The hottest soot emits amber. Cooler regions become blue-grey in shadow.
+        // Integrate front to back so dense smoke also obscures the emissive core.
+        float hot = smoothstep(.7, 2.1, field.y);
+        float3 glow = float3(4.4, .58, .026) * hot * hot + float3(1.4, .75, .17) * pow(hot, 8);
+        radiance += trans * opacity * (albedo * (direct + bounce) + glow);
+        trans *= 1 - opacity;
+        if (trans < .003)
+            break;
+    }
+}
+return color * trans + radiance;"
+24 "" 3 0 0 1.36 4.7 0.83 1.21 0 0 0 0 "// @params Detail|Frequency|Erosion|Density
+// @help Sculpt the rendered density, preserving the simulated core. Does not feed back.
+float rho = max(0, item.size);
+if (rho > .0003) {
+    float3 p = smWorld(smCell(id));
+    float3 q = (p - item.pos * .18) * max(.2, k.y) + float3(0, -time * .22, 0);
+    q += smEddy(p * .65, time * .18) * 1.05;
+    float f = smFbm(q);
+    float ridged = 1 - abs(2 * smNoise(smRotateNoise(q) * 2.1 + 11.7) - 1);
+    float shell = 1 - smoothstep(.10, 1.15, rho);
+    float cut = saturate(k.z) * shell * smoothstep(.24, .76, 1 - f);
+    rho *= 1 - .88 * cut;
+    rho *= clamp(1 + max(0, k.x) * ((f - .50) * 2.1 + (ridged - .50) * .28), .16, 2.4);
+    item.size = rho * max(0, k.w);
+} else
+    item.size = 0;"
+17 "" 4 0 0 1.45 0.92 1.0 0.56 0 0 0 0 "// @params Tiles|Contrast|Shadow|Brightness
+float2 g = p.xz * max(.1, k.x);
+// @help Analytically filter the checks, then trace a shadow ray to the key light.
+float2 footprint = max(fwidth(g), .0001);
+float2 edgeA = abs(frac((g - .5 * footprint) * .5) * 2 - 1);
+float2 edgeB = abs(frac((g + .5 * footprint) * .5) * 2 - 1);
+float2 wave = (edgeB - edgeA) / footprint;
+float check = .5 - .5 * wave.x * wave.y;
+float3 base = lerp(float3(.075, .085, .10), float3(.36, .39, .43), lerp(.5, check, saturate(k.y)));
+float trans = 1;
+// Cast the volume's shadow onto the checkerboard, using the same key light.
+float3 start = p + float3(0, .035, 0);
+float3 safe = lerp(-1.0, 1.0, step(0, smLight)) * max(abs(smLight), .00001);
+float3 a = (smLo - start) / safe, b = (smHi - start) / safe;
+float3 nearP = min(a, b), farP = max(a, b);
+float t0 = max(0, max(nearP.x, max(nearP.y, nearP.z)));
+float t1 = min(farP.x, min(farP.y, farP.z));
+if (t1 > t0) {
+    float ds = (t1 - t0) / 48;
+    float tau = 0;
+    [loop] for (int j = 0; j < 48; j++) tau +=
+        smDensityPoint(start + smLight * (t0 + (j + .5) * ds)) * ds;
+    trans = exp(-tau * max(0, args[10].x) * max(0, k.z));
+}
+float fade = 1 - smoothstep(4.0, 8.5, length(p.xz));
+// Amber light spilling onto the tiles beneath the nozzle.
+float pool = exp(-dot(p.xz, p.xz) * 2.6);
+float3 lit = base * (float3(.15, .21, .32) + trans * float3(.69, .61, .54));
+lit += float3(1.7, .32, .035) * pool * (.68 + .32 * sin(time * 2.7 + .5 * sin(time * .8)));
+// Match the background at the horizon, independent of orbit angle.
+float3 ray = p - eyeTime.xyz;
+float2 st = float2(dot(ray, rightAspect.xyz) / rightAspect.w, dot(ray, upFocus.xyz)) * .5 *
+            forwardLens.w / max(.001, dot(ray, forwardLens.xyz));
+float3 sky = float3(.004, .008, .016) + float3(.028, .052, .086) * exp(-7 * dot(st, st));
+return lerp(sky, lit *max(0, k.w), fade);"
+32 "" 3 0 0 1 7.5 0.75 1 0 0 0 0 "// @params ShadowStrength|ShadowReach|Fill shadow|Fill reach
+// @help Cache two directional optical-depth integrals of the sculpted smoke.
+item.angle = 1;
+item.color.z = 1;
+if (item.size > .0006) {
+    float3 p = smWorld(smCell(id));
+    float len = min(smExit(p, smLight), max(.01, k.y));
+    float tau = 0, previous = 0;
+    [loop] for (int j = 0; j < 32; j++) {
+        float u = (j + 1) / 32.0;
+        float end = len * (.25 * u + .75 * u * u);
+        float3 q = p + smLight * ((previous + end) * .5);
+        tau += max(0, source[smIndex((int3)floor(smGrid(q) + .5))].size) * (end - previous);
+        previous = end;
+        if (tau * max(0, args[10].x) * max(0, k.x) > 12)
+            break;
+    }
+    item.angle = exp(-tau * max(0, args[10].x) * max(0, k.x));
+    len = min(smExit(p, smFill), max(.01, k.w) * 5);
+    tau = 0;
+    previous = 0;
+    [loop] for (int tap = 0; tap < 16; tap++) {
+        float u = (tap + 1) / 16.0;
+        float end = len * (.35 * u + .65 * u * u);
+        float3 q = p + smFill * ((previous + end) * .5);
+        tau += max(0, source[smIndex((int3)floor(smGrid(q) + .5))].size) * (end - previous);
+        previous = end;
+        if (tau * max(0, args[10].x) * max(0, k.z) > 10)
+            break;
+    }
+    item.color.z = exp(-tau * max(0, args[10].x) * max(0, k.z));
+}"
+40 "smoke" 14 0 0 0 0 0 0 0 0 0 0 ""
+25 "" 5 0 0 0 0 0 0 0 0 0 0 ""
+256 "" 9 0 0 2 9.0 -0.52 1.9 1.82 0 2.1 0 0 ""
+257 "" 9 10000 0 2 10.5 0.05 1.2 1.68 0 2.68 0 0 ""
+258 "" 9 21999 0 2 9.8 0.65 2.25 1.72 0 2.55 0 0 ""
+-1
+0 0 1 1 0.095 0.95 0.55 0.72 0 0 0 0 0 1 0.18 1 1 0 0 0 0 0 0 0.5 0 1 0 0
+0
+STAGE 0 "Voxel tools"
+STAGE 8 "Advect and inject"
+STAGE 16 "Solve pressure"
+STAGE 24 "Erode wisps"
+STAGE 32 "Light cache"
+STAGE 40 "Publish smoke"
+STAGE 3 "Projection"
+STAGE 11 "Jacobi sweep"
+STAGE 1 "Studio floor"
+STAGE 9 "Floor scale"
+STAGE 17 "Checks and shadow"
+STAGE 25 "Draw floor"
+STAGE 2 "Horizon"
+STAGE 10 "Scatter and glow"
+STAGE 256 "Ignition"
+STAGE 257 "Ascent"
+STAGE 258 "Drift"

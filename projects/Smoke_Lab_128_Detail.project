@@ -1,0 +1,303 @@
+STRATA11 22000 0
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 "" 12 0 0 0 0 0 0 0 0 0 0 "// 3D Eulerian lattice, packed in Item (32 bytes per voxel).
+// pos = velocity, size = density, color.x = heat, color.y = pressure, color.z = curl magnitude,
+// angle = cached key-light transmittance (in the render buffer).
+#define SMOKE_SIDE 128
+#define SMOKE_H (6.0 / SMOKE_SIDE)
+static const float3 smLo = float3(-3,0,-3);
+static const float3 smHi = float3(3,6,3);
+static const float3 smLight = float3(-.5715476,.5715476,.588357);
+uint smIndex(int3 c) {
+    c=clamp(c,0,SMOKE_SIDE-1);
+    return (uint)(c.x+SMOKE_SIDE*(c.y+SMOKE_SIDE*c.z));
+}
+int3 smCell(uint id) {
+    return int3(id%SMOKE_SIDE,(id/SMOKE_SIDE)%SMOKE_SIDE,id/(SMOKE_SIDE*SMOKE_SIDE));
+}
+float3 smWorld(int3 c) { return smLo+(float3(c)+.5)*SMOKE_H; }
+float3 smGrid(float3 p) { return (p-smLo)/SMOKE_H-.5; }
+bool smInside(float3 p) { return all(p>=smLo)&&all(p<=smHi); }
+float smExit(float3 p,float3 dir) {
+    float3 safe=lerp(-1.0,1.0,step(0,dir))*max(abs(dir),.00001);
+    float3 f=max((smLo-p)/safe,(smHi-p)/safe);
+    return max(0,min(f.x,min(f.y,f.z)));
+}
+// Manual trilinear interpolation: StructuredBuffer has no hardware filtering.
+Item smAdvect(float3 q) {
+    q=clamp(q,0.0,(float)(SMOKE_SIDE-1));
+    int3 b=(int3)floor(q); float3 f=frac(q);
+    Item a=(Item)0;
+    [unroll] for(int j=0;j<8;j++) {
+        int3 o=int3(j&1,(j>>1)&1,(j>>2)&1);
+        float3 w=lerp(1-f,f,float3(o));
+        float s=w.x*w.y*w.z;
+        Item b0=source[smIndex(b+o)];
+        a.pos+=b0.pos*s; a.size+=b0.size*s; a.color.x+=b0.color.x*s;
+    }
+    return a;
+}
+float3 smSample(float3 p) {
+    float3 q=clamp(smGrid(p),0.0,(float)(SMOKE_SIDE-1));
+    int3 b=(int3)floor(q); float3 f=frac(q); float3 a=0;
+    [unroll] for(int j=0;j<8;j++) {
+        int3 o=int3(j&1,(j>>1)&1,(j>>2)&1);
+        float3 w=lerp(1-f,f,float3(o));
+        Item v0=buf_smoke[smIndex(b+o)];
+        a+=float3(v0.size,v0.color.x,v0.angle)*(w.x*w.y*w.z);
+    }
+    return a;
+}
+// Analytic solenoidal turbulence: each component is independent of its own axis.
+float3 smEddy(float3 p,float t) {
+    float3 a=p*2.7+float3(.37,-.63,.24)*t;
+    float3 b=p*6.4+float3(-.44,.32,.55)*t;
+    return float3(sin(a.y)+cos(a.z),sin(a.z)+cos(a.x),sin(a.x)+cos(a.y))*.57
+          +float3(cos(b.y)-sin(b.z),cos(b.z)-sin(b.x),cos(b.x)-sin(b.y))*.24;
+}
+
+// Aperiodic value noise; no external textures. Used once per occupied voxel.
+float smHash3(float3 p) {
+    p=frac(p*float3(.1031,.1030,.0973));
+    p+=dot(p,p.yxz+33.33);
+    return frac((p.x+p.y)*p.z);
+}
+float smNoise(float3 p) {
+    float3 i=floor(p), f=frac(p);
+    f=f*f*(3-2*f);
+    float a=lerp(smHash3(i),smHash3(i+float3(1,0,0)),f.x);
+    float b=lerp(smHash3(i+float3(0,1,0)),smHash3(i+float3(1,1,0)),f.x);
+    float c=lerp(smHash3(i+float3(0,0,1)),smHash3(i+float3(1,0,1)),f.x);
+    float d=lerp(smHash3(i+float3(0,1,1)),smHash3(i+1),f.x);
+    return lerp(lerp(a,b,f.y),lerp(c,d,f.y),f.z);
+}
+float3 smRotateNoise(float3 p) {
+    return float3(dot(p,float3(0,.8,.6)),dot(p,float3(-.8,.36,-.48)),dot(p,float3(-.6,-.48,.64)));
+}
+float smFbm(float3 p) {
+    float n=.52*smNoise(p);
+    p=smRotateNoise(p)*2.03+17.1; n+=.27*smNoise(p);
+    p=smRotateNoise(p)*2.01+13.7; n+=.14*smNoise(p);
+    p=smRotateNoise(p)*2.04+19.2; n+=.07*smNoise(p);
+    return n;
+}
+
+float smDensityPoint(float3 p) {
+    if(!smInside(p)) return 0;
+    return max(0,buf_smoke[smIndex((int3)floor(smGrid(p)+.5))].size);
+}"
+1 "" 1 3 0 0 0 0 0 0 0 0 0 "return float3(uv.x*2-1,0,uv.y*2-1);"
+2 "" 6 0 0 0 0 0 0 0 0 0 0 "return float3(0,0,0);"
+8 "" 17 2097152 0 1.95 2.7 0.065 1.9 0 0 0 0 "// @params Buoyancy|Turbulence|Dissipation|Emission
+// @help Persistent advection, damped pressure and vorticity confinement. Start from zero.
+int3 c=smCell(id); float3 p=smWorld(c);
+float h=min(max(dt,0.0),.04);
+if(reset) { item=(Item)0; h=.016; }
+else {
+    Item xm=source[smIndex(c-int3(1,0,0))],xp=source[smIndex(c+int3(1,0,0))];
+    Item ym=source[smIndex(c-int3(0,1,0))],yp=source[smIndex(c+int3(0,1,0))];
+    Item zm=source[smIndex(c-int3(0,0,1))],zp=source[smIndex(c+int3(0,0,1))];
+    Item a=smAdvect(float3(c)-item.pos*(h/SMOKE_H));
+    float div=.5*(xp.pos.x-xm.pos.x+yp.pos.y-ym.pos.y+zp.pos.z-zm.pos.z);
+    float3 grad=.5*float3(xp.color.y-xm.color.y,yp.color.y-ym.color.y,zp.color.y-zm.color.y);
+    float avgP=(xm.color.y+xp.color.y+ym.color.y+yp.color.y+zm.color.y+zp.color.y)/6;
+    float acoustic=min(.58,.8*h/SMOKE_H);
+    float pressure=(lerp(item.color.y,avgP,.22)-acoustic*div)*exp(-h*1.7);
+    float3 avgV=(xm.pos+xp.pos+ym.pos+yp.pos+zm.pos+zp.pos)/6;
+    item.pos=(lerp(a.pos,avgV,.025)-acoustic*grad)*exp(-h*.25);
+    item.color.y=clamp(pressure,-3.0,3.0);
+    // Curl of the old velocity field. color.z stores its magnitude for next step.
+    float3 dx=(xp.pos-xm.pos)*(.5/SMOKE_H);
+    float3 dy=(yp.pos-ym.pos)*(.5/SMOKE_H);
+    float3 dz=(zp.pos-zm.pos)*(.5/SMOKE_H);
+    float3 omega=float3(dy.z-dz.y,dz.x-dx.z,dx.y-dy.x);
+    float3 eta=float3(xp.color.z-xm.color.z,yp.color.z-ym.color.z,zp.color.z-zm.color.z);
+    eta*=rsqrt(max(dot(eta,eta),1e-6));
+    float3 vort=cross(eta,omega)*(.85*SMOKE_H*max(0,k.y));
+    vort*=min(1.0,3.5/max(.001,length(vort)));
+    item.pos+=h*vort*saturate(a.size*3+a.color.x);
+    item.color.z=min(160.0,length(omega));
+    // Mild bounded sharpening to counter semi-Lagrangian smoothing.
+    float avgD=(xm.size+xp.size+ym.size+yp.size+zm.size+zp.size)/6;
+    float lo=min(item.size,min(min(xm.size,xp.size),min(min(ym.size,yp.size),min(zm.size,zp.size))));
+    float hi=max(item.size,max(max(xm.size,xp.size),max(max(ym.size,yp.size),max(zm.size,zp.size))));
+    float corr=clamp((item.size-avgD)*.16,-.16*a.size,.20*a.size);
+    float rho=clamp(a.size+corr,min(lo,a.size),max(hi,a.size));
+    item.size=max(0,rho)*exp(-h*max(.015,k.z));
+    item.color.x=max(0,a.color.x)*exp(-h*.68);
+}
+// Wide, irregular hot emitter with pulsed billows rather than a fast narrow jet.
+float3 center=float3(.12*sin(time*1.2),.29,.12*cos(time*1.07));
+float3 q=(p-center)/float3(.42,.27,.42);
+float jet=exp(-dot(q,q)*1.8);
+float pulse=.72+.28*sin(time*3.1+sin(time*.61));
+if(jet>.001) {
+    float breakup=.55+.9*smNoise(p*10+float3(0,-time*1.2,0));
+    item.size=min(7.0,item.size+jet*h*20.0*max(0,k.w)*pulse*breakup);
+    item.color.x=min(2.5,item.color.x+jet*h*8.0*max(0,k.w));
+}
+float active=saturate(item.size*2+.6*item.color.x);
+float3 wind=smEddy(p,time);
+float3 micro=float3(sin(p.y*11.3+time*.9)-cos(p.z*10.1-time*.7),
+                    sin(p.z*10.1-time*.7)-cos(p.x*11.3+time*.9),
+                    sin(p.x*11.3+time*.9)-cos(p.y*11.3+time*.9));
+wind=(wind+.23*micro)*k.y*(.10+.90*active);
+// Toroidal rolling motion near the base, and reduced upward momentum for thick clouds.
+float radial=length(p.xz);
+float2 outward=p.xz/max(.01,radial);
+float ring=exp(-2.2*(p.y-1.0)*(p.y-1.0)-.7*(radial-.8)*(radial-.8));
+float3 roll=float3(outward.x*(p.y-.85),.8-radial,outward.y*(p.y-.85))*ring;
+item.pos+=h*(wind+roll*1.8*active+float3(0,item.color.x*k.x,0));
+item.pos=lerp(item.pos,float3(.26*sin(time*1.7),1.65+.35*pulse,.24*cos(time*1.2)),saturate(jet*h*9));
+item.pos*=min(1.0,4.0/max(.001,length(item.pos)));
+float fade=(1-smoothstep(2.3,2.95,abs(p.x)))*(1-smoothstep(2.3,2.95,abs(p.z)))*(1-smoothstep(4.9,5.95,p.y));
+item.size*=lerp(1,fade,saturate(h*9)); item.color.x*=lerp(1,fade,saturate(h*9));
+if(c.y==0) item.pos.y=max(0,item.pos.y);
+if(c.x==0||c.x==SMOKE_SIDE-1) item.pos.x=0;
+if(c.z==0||c.z==SMOKE_SIDE-1) item.pos.z=0;
+item.angle=1;"
+9 "" 2 1 0 0 0 0 0 0 0 0 0 "item.pos=float3(0,-.015,0); item.size=9; item.angle=0; item.color=1;"
+10 "" 27 208 0 4.6 3.3 0.65 1.0 0 0 0 0 "// @params Extinction|Key light|Ambient|Fine detail
+// @help Depth-aware Beer-Lambert integration with cached self-shadow and approximate multiple scattering.
+float2 ndc=(uv*2-1)*float2(1,-1)-sampleInfo.yz;
+float2 scr=ndc*float2(rightAspect.w,1)/forwardLens.w;
+float3 ray=normalize(forwardLens.xyz+rightAspect.xyz*scr.x+upFocus.xyz*scr.y);
+float3 eye=eyeTime.xyz;
+float3 safe=lerp(-1.0,1.0,step(0,ray))*max(abs(ray),.00001);
+float3 a=(smLo-eye)/safe,b=(smHi-eye)/safe;
+float3 nearP=min(a,b),farP=max(a,b);
+float t0=max(0,max(nearP.x,max(nearP.y,nearP.z)));
+float t1=min(farP.x,min(farP.y,farP.z));
+float depth=inputFrame.SampleLevel(linearClamp,uv,0).w;
+t1=min(t1,depth/max(.001,dot(ray,forwardLens.xyz)));
+if(t1<=t0) return color;
+float ds=(t1-t0)/max(1.0,passData.y);
+float2 pix=floor(uv*float2(1280,720));
+float jitter=frac(52.9829189*frac(dot(pix,float2(.06711056,.00583715))));
+float trans=1; float3 light=0;
+float g=.48, mu=dot(ray,smLight);
+float phase=(1-g*g)*pow(max(.05,1+g*g-2*g*mu),-1.5);
+[loop] for(int j=0;j<(int)passData.y;j++) {
+    float3 p=eye+ray*(t0+(j+jitter)*ds);
+    float3 field=smSample(p);
+    float rho=max(0,field.x);
+    if(rho>.001) {
+        // Small subvoxel modulation; main detail and shadows are in the cached field.
+        float3 q=p*28+smEddy(p*.8,time*.32)*1.8;
+        float ripple=sin(q.x+sin(q.z))*sin(q.y+cos(q.x));
+        rho*=max(.5,1+.12*clamp(k.w,0,2)*ripple);
+        float opacity=1-exp(-rho*max(0,k.x)*ds);
+        float vis=saturate(field.z);
+        float bounce=pow(max(vis,.0001),.29);
+        float ambientOcclusion=1/(1+.65*rho);
+        float3 lit=float3(.24,.31,.43)*max(0,k.z)*(.25+.75*ambientOcclusion);
+        lit+=float3(1,.89,.76)*max(0,k.y)*(vis*(.58*phase+.20)+.19*bounce);
+        // No visible flame: light only from the environment.
+        light+=trans*opacity*lit;
+        trans*=1-opacity;
+        if(trans<.004) break;
+    }
+}
+return color*trans+light;"
+16 "" 3 0 0 1.25 5.7 0.92 1.45 0 0 0 0 "// @params Detail|Frequency|Erosion|Density
+// @help Shape the render density using warped 3D fractal noise. Does not feed back into simulation.
+float rho=max(0,item.size);
+if(rho>.0005) {
+    float3 p=smWorld(smCell(id));
+    float3 q=(p-item.pos*.12)*max(.2,k.y)+float3(0,-time*.35,0);
+    q+=smEddy(p*.75,time*.22)*.85;
+    float f=smFbm(q);
+    float shell=1-smoothstep(.15,1.3,rho);
+    // Erode tenuous margins, preserve thick cores and break up the outer billows.
+    float cut=saturate(k.z)*shell*smoothstep(.36,.79,1-f);
+    rho*=1-.88*cut;
+    rho*=clamp(1+max(0,k.x)*(f-.48)*1.8,.20,2.1);
+    item.size=rho*max(0,k.w);
+} else item.size=0;"
+17 "" 4 0 0 1.45 0.95 1.0 0.9 0 0 0 0 "// @params Tiles|Contrast|Shadow|Brightness
+float2 g=p.xz*max(.1,k.x);
+float check=frac((floor(g.x)+floor(g.y))*.5)*2;
+float3 base=lerp(float3(.075,.085,.10),float3(.36,.39,.43),lerp(.5,check,saturate(k.y)));
+float trans=1;
+// Cast the volume's shadow onto the checkerboard, using the same key light.
+float3 start=p+float3(0,.035,0);
+float3 safe=lerp(-1.0,1.0,step(0,smLight))*max(abs(smLight),.00001);
+float3 a=(smLo-start)/safe,b=(smHi-start)/safe;
+float3 nearP=min(a,b),farP=max(a,b);
+float t0=max(0,max(nearP.x,max(nearP.y,nearP.z)));
+float t1=min(farP.x,min(farP.y,farP.z));
+if(t1>t0) {
+    float ds=(t1-t0)/24; float tau=0;
+    [loop] for(int j=0;j<24;j++) tau+=smDensityPoint(start+smLight*(t0+(j+.5)*ds))*ds;
+    trans=exp(-tau*max(0,args[10].x)*max(0,k.z));
+}
+float fade=1-smoothstep(4.0,8.5,length(p.xz));
+return base*(float3(.20,.25,.34)+trans*float3(.95,.83,.68))*fade*max(0,k.w);"
+24 "" 3 0 0 1.0 8.5 0 0 0 0 0 0 "// @params ShadowStrength|ShadowReach
+// @help Cached optical depth of the sculpted density; short steps near each voxel.
+item.angle=1;
+if(item.size>.001) {
+    float3 p=smWorld(smCell(id));
+    float len=min(smExit(p,smLight),max(.01,k.y));
+    float tau=0, previous=0;
+    [loop] for(int j=0;j<28;j++) {
+        float u=(j+1)/28.0;
+        float end=len*(.35*u+.65*u*u);
+        float3 q=p+smLight*((previous+end)*.5);
+        tau+=max(0,source[smIndex((int3)floor(smGrid(q)+.5))].size)*(end-previous);
+        previous=end;
+        if(tau*max(0,args[10].x)*max(0,k.x)>10) break;
+    }
+    item.angle=exp(-tau*max(0,args[10].x)*max(0,k.x));
+}"
+32 "smoke" 14 0 0 0 0 0 0 0 0 0 0 ""
+25 "" 5 0 0 0 0 0 0 0 0 0 0 ""
+256 "" 9 0 0 2 10.6 -0.45 1.45 1.85 0 2.4 0 0 ""
+257 "" 9 10000 0 2 10.6 0.05 1.45 1.85 0 2.4 0 0 ""
+258 "" 9 21999 0 2 10.6 0.65 1.45 1.85 0 2.4 0 0 ""
+-1
+0 0 1 1 0.095 0.95 0.55 0.72 0 0 0 0 0 1 0.18 1 1 0 0 0 0 0 0 0.5 0 1 0 0
+0
+STAGE 0 "Voxel lattice and turbulence"
+STAGE 8 "Advection and vorticity confinement"
+STAGE 16 "Fractal density erosion"
+STAGE 24 "Cached volume self-shadows"
+STAGE 32 "Publish smoke field"
+STAGE 1 "Ground plane"
+STAGE 17 "Checkerboard and smoke shadow"
+STAGE 10 "Detailed smoke raymarch"

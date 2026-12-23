@@ -1,0 +1,112 @@
+STRATA11 12000 0
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 "" 11 56 0 1 1 0.75 1 0 0 0 0 "// @params Stiffness|Damping|Drive|Radius
+// @help Integrate one oscillator per thread. The 90 Hz cache can be scrubbed in either direction.
+#define BALLS 56
+#define HZ 90
+struct Body {
+    float4 pr;
+    float4 vi;
+};
+RWStructuredBuffer<Body> trajectory : register(u1);
+StructuredBuffer<Body> states : register(t8);
+Buffer<float2> drive : register(t5);
+[numthreads(BALLS, 1, 1)] void solveCS(uint id : SV_GroupIndex) {
+    uint first = (uint)passData.x;
+    float u = id / (BALLS - 1.0);
+    float x = (u - .5) * 7;
+    Body b = (Body)0;
+    if (first == 0) {
+        b.pr = float4(x, 0, 0, .052 * pbdParams.w);
+        trajectory[id] = b;
+    } else
+        b = trajectory[first * BALLS + id];
+    // Semi-implicit Euler. Frequency changes gradually across the row.
+    [loop] for (uint j = first + 1; j <= (uint)passData.y; j++) {
+        float t = j / 90.0;
+        float target = drive[j].x * pbdParams.z * sin(3 * t - 7 * u);
+        float stiffness = (9 + 15 * u) * pbdParams.x;
+        float force = stiffness * (target - b.pr.y) - 2.4 * pbdParams.y * b.vi.y;
+        b.vi.y += force / 90;
+        b.pr.y += b.vi.y / 90;
+        trajectory[j * BALLS + id] = b;
+    }
+}
+// Interpolate cached positions to avoid quantizing rendering to 90 Hz.
+Body sampleBody(uint id) {
+    float tick = time * 90;
+    uint index = (uint)tick * BALLS + id % BALLS;
+    Body b = states[index];
+    b.pr = lerp(b.pr, states[index + BALLS].pr, frac(tick));
+    return b;
+}"
+8 "" 1 12 0 0 0 0 0 0 0 0 0 "// @help The same unit sphere is scaled by every Item. Inspect the mesh with F3.
+return sphere(uv);"
+16 "" 2 56 0 0 0 0 0 0 0 0 0 "// @help pr stores position and radius. vi.y is the signed vertical speed.
+Body b = sampleBody(id);
+item.pos = b.pr.xyz;
+item.size = b.pr.w;
+item.angle = 0;
+item.color = lerp(float3(.024, .55, 1.2), float3(2, .25, .06), saturate(.5 + .1 * b.vi.y));"
+24 "" 5 0 0 0 0 0 0 0 0 0 0 ""
+32 "" 13 48 0 0.44 2.2 0 0 0 0 0 0 "// @params Seconds|Width
+// @help Read older states from the solver cache. Unlike Comets these trails come from numerical integration.
+float tick = max(0, time - u * k.x) * 90;
+uint index = (uint)tick * BALLS + id;
+width = k.y * (1 - u);
+light = item.color * .48 * (1 - u);
+return lerp(states[index].pr.xyz, states[index + BALLS].pr.xyz, frac(tick));"
+7 "" 6 0 0 0 0 0 0 0 0 0 0 "// @help Mix a dark horizon and a cool halo in normalized screen space.
+float2 q = uv - float2(.48, .43);
+return float3(.003, .005, .014) + float3(.024, .045, .086) * exp(-9 * dot(q, q));"
+256 "" 9 0 0 2 5.5 0 0.4 2 0 0 0 0 ""
+-1
+0 0 1 1 .37 .83 .52 .72 0 0 0 .28 0 1 .18 1 1 0 .21 .008 .13 0 0 .5 0 1 0 0
+5
+7 0 2 .3
+7 2200 2 1.3
+7 4900 2 .15
+7 8800 2 1.2
+7 11999 2 .4
+STAGE 0 "Spring history"
+STAGE 8 "Round mesh"
+STAGE 16 "Read state"
+STAGE 24 "Draw copies"
+STAGE 32 "History streak"
+STAGE 7 "Midnight"
+STAGE 256 "View"

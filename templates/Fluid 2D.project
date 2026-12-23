@@ -1,0 +1,186 @@
+STRATA11 18000 0
+1 0 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 0 1 0.5 1
+5 1 1 0.5 1
+5 2 1 0.5 1
+1 0 0.18 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 3 1 0.5 1
+5 4 1 0.5 1
+5 5 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 6 1 0.5 1
+5 7 1 0.5 1
+5 8 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 9 1 0.5 1
+5 10 1 0.5 1
+0 0 1 0.5 1
+0 "" 11 0 0 1 1 1 1 0 0 0 0 "// @outputs Haze|Gravity|Stiffness|Pressure gain|Foam
+// @params Gravity|Stiffness|Viscosity|Rotation
+// @help Density uses the poly6 kernel. Raise stiffness for tighter packing or viscosity to damp splashes. Particle colors read local pressure from vi.w.
+#define BALLS 256
+#define PLANAR 1
+
+struct Body {
+    float4 pr;
+    float4 vi;
+};
+RWStructuredBuffer<Body> trajectory : register(u1);
+StructuredBuffer<Body> states : register(t8);
+Buffer<float2> drive : register(t5);
+#define HZ 90
+Body sampleBody(uint i) {
+    float tick = clamp(eyeTime.w * HZ, 0, 2462.999);
+    uint k = (uint)tick * BALLS + i % BALLS;
+    Body a = states[k], b = states[k + BALLS];
+    a.pr = lerp(a.pr, b.pr, frac(tick));
+    a.vi = lerp(a.vi, b.vi, frac(tick));
+    return a;
+}
+
+// Integrate in the rotating tank frame. Gravity rotates relative to the walls.
+float tankAngle(float t) {
+#if PLANAR
+    return pbdParams.w * (.53 * sin(t * 1.52) + .13 * sin(t * .71));
+#else
+    return pbdParams.w * (.71 * t + .18 * sin(t * 1.7));
+#endif
+}
+float3 paletteSPH(float p) {
+    float3 cold =
+        lerp(float3(.018, .11, .44), float3(.025, 1.08, 1.16), smoothstep(0, .35, p));
+    float3 hot = lerp(float3(1, .76, .19), float3(2.5, .105, .02), smoothstep(.68, 1, p));
+    return lerp(cold, hot, smoothstep(.35, .68, p));
+}
+groupshared float3 positions[BALLS], velocities[BALLS];
+groupshared float2 fields[BALLS];
+[numthreads(BALLS, 1, 1)]
+void solveCS(uint id : SV_GroupIndex) {
+    uint first = (uint)passData.x;
+#if PLANAR
+    const float spacing = .129, H = .259, rest = 3.12;
+    const float3 bounds = float3(2.3, 1.26, 1);
+    float3 seed = float3((id % 16) * spacing - 2.17, (id / 16) * spacing - 1.11, 0);
+#else
+    const float spacing = .282, H = .568, rest = 4.92;
+    const float3 bounds = float3(1.63, 1.63, 1.63);
+    float3 seed = float3((id % 8) * spacing - 1.33, (id / 64) * spacing - .42,
+                         ((id / 8) % 8) * spacing - .97);
+#endif
+    float rad = spacing * .455, dt = 1.0 / HZ;
+    Body b;
+    if (first == 0) {
+        b.pr = float4(seed + float3(hash(id), hash(id + 97), 0) * .004, rad);
+        b.vi = 0;
+        trajectory[id] = b;
+    } else
+        b = trajectory[first * BALLS + id];
+    float3 p = b.pr.xyz, v = b.vi.xyz;
+    [loop] for (uint tick = first + 1; tick <= (uint)passData.y; tick++) {
+        float t = tick * dt;
+        float2 control = drive[tick] * pbdParams.xy;
+        positions[id] = p;
+        velocities[id] = v;
+        GroupMemoryBarrierWithGroupSync();
+        float rho = 0;
+        [loop] for (uint j = 0; j < BALLS; j++) {
+            float3 r = p - positions[j];
+            float w = saturate(1 - dot(r, r) / (H * H));
+            rho += w * w * w;
+        }
+        float excess = max(0, rho / rest - 1);
+        fields[id] = float2(rho, excess * control.y);
+        GroupMemoryBarrierWithGroupSync();
+        float3 force = 0;
+        [loop] for (uint k = 0; k < BALLS; k++) {
+            float3 r = p - positions[k];
+            float rr = dot(r, r);
+            if (rr < H * H && k != id) {
+                float d = sqrt(max(rr, 1e-8)), w = 1 - d / H;
+                float2 neighbor = fields[k];
+                float pressure = fields[id].y + neighbor.y;
+                float3 grad = (r / d) * w * w * pressure * (155 / spacing);
+                float3 visc = (velocities[k] - v) * w * 9 * pbdParams.z;
+                force += (grad + visc) / neighbor.x;
+                force += (r / d) * max(0, .86 - d / spacing) * 225;
+            }
+        }
+        GroupMemoryBarrierWithGroupSync();
+        float a = tankAngle(t), prev = tankAngle(t - dt), next = tankAngle(t + dt);
+        float omega = (next - prev) * .5 * HZ, alpha = (next + prev - 2 * a) * HZ * HZ;
+        force.xy += turn(float2(0, -9.8 * control.x), -a) + omega * omega * p.xy +
+                    2 * omega * float2(v.y, -v.x) + alpha * float2(p.y, -p.x);
+        v = (v + force * dt) * .998;
+        v *= min(1, 6 * rsqrt(max(1e-6, dot(v, v))));
+        p += dt * v;
+        [unroll] for (int axis = 0; axis < 3; axis++) {
+            float edge = bounds[axis] - rad;
+            if (abs(p[axis]) > edge) {
+                p[axis] = sign(p[axis]) * edge;
+                v[axis] *= -.23;
+            }
+        }
+#if PLANAR
+        p.z = 0;
+        v.z = 0;
+#endif
+        b.pr = float4(p, rad);
+        b.vi = float4(v, saturate(excess * 3.7 * control.y));
+        trajectory[tick * BALLS + id] = b;
+    }
+}"
+8 "water" 19 384 0 1 0 0 0 0 0 0 0 "// @help Reconstruct a smooth 2D sheet from neighboring particles. Red stores density, green pressure and blue speed.
+float2 q = (uv - .5) * float2(4.6, -2.52);
+float3 sum = 0;
+[loop] for (uint j = 0; j < BALLS; j++) {
+    Body b = sampleBody(j);
+    float2 r = (q - b.pr.xy) / .205;
+    float w = saturate(1 - dot(r, r));
+    sum += w * w * float3(1, b.vi.w, length(b.vi.xy));
+}
+return float3(sum.x, sum.yz / max(.001, sum.x));"
+16 "" 6 0 0 1 0 0 0 0 0 0 0 "// @help The texture is in tank coordinates. Sample the density gradient to find the free surface and highlight moving foam.
+float2 p = turn((uv - .5) * float2(9.32, -5.24), -tankAngle(time));
+float2 st = p / float2(4.6, -2.52) + .5;
+float2 box = abs(p) - float2(2.3, 1.26);
+float wall = max(box.x, box.y);
+float3 bg = float3(.006, .014, .032) + float3(.018, .042, .076) * exp(-dot(p, p) * .25);
+float2 cell = abs(frac(p * 3 + .5) - .5);
+bg += .014 * step(min(cell.x, cell.y), .016);
+float3 m = tex_water.SampleLevel(linearClamp, st, 0).rgb;
+float rim = 1 - smoothstep(.5, 1.9, m.x);
+float3 water = paletteSPH(m.y * controls.z) * (.53 + .21 * m.x);
+water += controls.w * rim * float3(.72, .93, 1.2) * (.3 + saturate(m.z * .32));
+water += .08 * saturate(m.x - 1) * float3(.3, .6, 1);
+float3 c = lerp(bg, water, smoothstep(.43, .64, m.x) * step(wall, 0));
+float rail = abs(wall - .028);
+c += float3(.36, .7, .81) * exp(-100 * rail);
+float2 corner = abs(abs(p) - float2(2.33, 1.29));
+c += float3(2, .54, .11) * (1 - smoothstep(.026, .046, length(corner)));
+return c;"
+-1
+0 0 1 1 0.34 0.8 0.55 0.76 0 0 0 0 1 1.05 0.18 1 1 0 0.21 0.003 0.08 0 0 0.5 0 1 0 0
+0
+STAGE 0 "Planar SPH"
+STAGE 8 "Density map"
+STAGE 16 "Shade fluid"

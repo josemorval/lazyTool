@@ -1,0 +1,872 @@
+STRATA11 88000 0
+1 0 1 0.5 1
+1 0 1 0.5 1
+1 0 0.579999983 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+4 1 0.400000006 0.5 1
+5 0 1 0.5 1
+5 1 1 0.5 1
+5 2 1 0.5 1
+1 0 0.579999983 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 3 1 0.5 1
+5 4 1 0.5 1
+5 5 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+4 1 0.550000012 0.5 1
+3 0 0.280000001 0.104999997 1
+5 6 1 0.5 1
+5 7 1 0.5 1
+5 8 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 9 1 0.5 1
+5 10 1 0.5 1
+0 0 1 0.5 1
+0 "" 12 0 0 1 1 1 1 0 0 0 0 "float3 mast(int leg, float y) {
+    float2 base = leg == 0 ? float2(-3.18, 0.63) :
+                  leg == 1 ? float2(1.24, -2.72) : float2(3.05, 2.57);
+    float taper = 0.68 + 0.32 * saturate((y - 10) / 10);
+    taper += 0.047 * max(0, 10 - y) - 0.14 * smoothstep(20.3,28,y);
+    return float3(base.x * taper, y, base.y * taper);
+}
+
+float tipHeight(int leg) {
+    return leg == 1 ? 33.15 : (leg == 0 ? 31.25 : 31.91);
+}
+
+float3 platform(int leg, float along) {
+    float3 hub = mast(leg, 20.25);
+    float3 axis = normalize(float3(hub.x, 0, hub.z));
+    return hub + axis * along;
+}
+
+float3 beacon(int index) {
+    int leg = index % 3;
+    if (index < 3) return mast(leg, tipHeight(leg));
+    if (index < 6) return platform(leg, 2.38) + float3(0, 0.38, 0);
+    if (index < 9) return platform(leg, 0) + float3(0, 0.41, 0);
+    if (index < 12) return mast(leg, 9.91) + float3(0, 0, -0.22);
+    return platform(leg, 1.56) + float3(0, 0.4, 0);
+}
+
+float powerAt(int index) {
+    float4 levels = saturate(args[16]);
+    float level = index < 3 ? levels[index % 3] : levels.w;
+        float pulse = 0.5 + 0.5 * cos(2 * PI * (time - 1.15) / 3.9);
+    float intensity = smoothstep(0.022, 0.83, pulse);
+    return level * lerp(1, intensity, saturate(args[10].x));
+}
+
+float cloudNoise(float2 p) {
+    float2 cell = floor(p);
+    float2 f = frac(p);
+    f = f * f * (3 - 2 * f);
+    float base = cell.x + cell.y * 173;
+    return lerp(lerp(hash(base), hash(base + 1), f.x),
+                lerp(hash(base + 173), hash(base + 174), f.x), f.y);
+}
+
+float fogNoise(float2 p) {
+    return 0.58 * cloudNoise(p) + 0.29 * cloudNoise(p * 2.2 + 11)
+         + 0.13 * cloudNoise(p * 5.3);
+}
+
+float3 seaFog(float2 world) {
+    float drift = fogNoise(world * 0.083 + float2(time * 0.048, 0));
+    float warm = smoothstep(16, 36, world.y + drift * 4);
+    return lerp(float3(0.047, 0.077, 0.081), float3(0.087, 0.079, 0.084), warm)
+         * (0.78 + 0.39 * drift);
+}
+
+float3 corner(int leg, int side, float y) {
+    float angle = side * 2.0943951 + leg;
+    float radius = y < 20.3 ? 0.32 : 0.26 - 0.15 * smoothstep(25.3, 29.8, y);
+    return mast(leg, y) + float3(cos(angle), 0, sin(angle)) * radius;
+}
+
+Item beam(float3 start, float3 end, float radius) {
+    Item member;
+    member.pos = start;
+    member.color = end - start;
+    member.size = radius;
+    member.angle = 0;
+    return member;
+}"
+8 "" 12 0 0 1 1 1 1 0 0 0 0 "// Blink = 0 mantiene fijas las intensidades de A3.
+float masterLight(int index) {
+    float cut = 1-smoothstep(0.12,0.68,min(abs(time-28),abs(time-51)));
+    float fade = 1-smoothstep(66.3+(beacon(index).y-22)*0.365,66.8+(beacon(index).y-22)*0.365,time);
+    return max(cut,powerAt(index))*saturate(args[10].y)*fade;
+}
+
+float3 wirePoint(int leg, int strand, float u) {
+    float height = 28.0 - strand * 0.86;
+    float3 a = mast(leg, height);
+    float3 b = mast((leg + 1) % 3, height);
+    float3 side = normalize(cross(b - a, float3(0,1,0)));
+    float t = time * args[10].w;
+    float phase = leg * 2.1 + strand * 0.54;
+    float gust = sin(1.86*t + phase) + 0.31*sin(3.42*t - 5*u + phase);
+    float sag = length(b-a) * (0.12 + strand * 0.028);
+    float3 bend = side * (0.34 * gust) + float3(0, -sag + 0.09*gust, 0);
+    return lerp(a,b,u) + 4*u*(1-u)*bend;
+}
+
+float mist3(float3 p) {
+    float3 c = floor(p);
+    float3 f = frac(p);
+    f = f*f*f*(f*(6*f-15)+10);
+    float n = dot(c,float3(1,173,2371));
+    float4 v = n + float4(0,173,2371,2544);
+    float4 r = lerp(float4(hash(v.x),hash(v.y),hash(v.z),hash(v.w)),
+                    float4(hash(v.x+1),hash(v.y+1),hash(v.z+1),hash(v.w+1)), f.x);
+    return lerp(lerp(r.x,r.y,f.y),lerp(r.z,r.w,f.y),f.z);
+}
+float roomTime() {
+    if(time>=16 && time<28) return (time-16)*4/3;
+    if(time>=43 && time<51) return 16+(time-43)*2;
+    if(time>=71) return time<80.5 ? 32+(time-71)*(31.0/9.5) : 63+(time-80.5)*1.35;
+    return -1;
+}
+
+float3 orbCenter() {
+    return float3(0,0.97+0.50*smoothstep(1,11,roomTime()),0);
+}
+
+// Acentos que enlazan los cortes. Cada evento tiene un emisor unico.
+float beatId() { return floor(time*5.5); }
+float noiseBeat(float x) { return frac(sin(x*1.713+0.17)*139.32); }
+int focusIndex() {
+    if(time>=80.5) return 0;
+    return (int)(4*noiseBeat(beatId()+31));
+}
+float burst(int i) {
+    // El foco recupera potencia con mas lentitud de la que la pierde.
+    if(time>=80.5) {
+        if(i!=0) return 0;
+        float power=smoothstep(80.75,81.79,time);
+        float sag=smoothstep(85.61,85.73,time)*(1-smoothstep(85.73,86.03,time));
+        float drop=smoothstep(86.42,86.47,time)*(1-smoothstep(86.50,86.65,time));
+        float stumble=smoothstep(86.71,86.76,time)*(1-smoothstep(86.76,86.87,time));
+        float lastDip=smoothstep(87.16,87.24,time)*(1-smoothstep(87.27,87.47,time));
+        power*=1-0.18*sag-0.69*drop-0.27*stumble-0.92*lastDip;
+        power*=1-0.36*smoothstep(86.95,87.48,time);
+        power*=1-smoothstep(87.46,87.79,time);
+        return 1.65*power;
+    }
+    if(roomTime()<0 || i!=focusIndex()) return 0;
+    if((time>=27.79 && time<28)||(time>=50.78 && time<51)
+       || abs(time-24.76)<0.14 || abs(time-47.3)<0.16 || abs(time-75.56)<0.18) return 1;
+    float seed=beatId();
+    float x=frac(time*5.5);
+    float start=0.21*noiseBeat(seed+14);
+    float end=start+0.33+0.43*noiseBeat(seed+72);
+    float chance=0.66+0.21*sin(time*3.4)+0.13*sin(time*1.72);
+    if(noiseBeat(seed+43)>chance) return 0;
+    if(noiseBeat(seed+95)>0.81) return 0.88;
+    return smoothstep(start,start+0.047,x)*(1-smoothstep(end-0.09,end,x));
+}
+
+float3 lampPosition(int i) {
+    if(time>=80.5) return float3(0,7.85,0);
+    float key = beatId();
+    // Entre golpes sucesivos, giro de unos 140 grados con variacion acotada.
+    float a=key*2.445+0.63+0.52*(noiseBeat(key+4)-0.5);
+    float r=3+noiseBeat(key+11)*1.8;
+    float3 lamp=float3(sin(a)*r,2.1+noiseBeat(key+29)*3,-cos(a)*r);
+
+    // Elevar la fuente hasta superar el borde superior con margen.
+    float3 d=lamp-eyeTime.xyz;
+    float3 plane=upFocus.xyz*forwardLens.w-1.23*forwardLens.xyz;
+    lamp.y+=max(0,-dot(d,plane))/max(0.1,plane.y);
+    return lamp;
+}
+
+// La vista de sombra usa la perspectiva del foco activo.
+float3 lightCoord(float3 p,int j) {
+    float3 lamp = lampPosition(j);
+    float3 axis = normalize(orbCenter()-lamp);
+    // En el cenit, el eje vertical es paralelo al haz.
+    float3 refAxis = abs(axis.y)>0.999 ? float3(0,0,1) : float3(0,1,0);
+    float3 right = normalize(cross(refAxis,axis));
+    float3 up = cross(axis,right);
+    float3 d = p-lamp;
+    float z = max(0.25,dot(d,axis));
+    return float3(float2(dot(d,right),dot(d,up))/((time>=80.5 ? 0.238 : 0.345)*z),1-1/z);
+}
+
+// El nodo G1 tiene ancho 2, azimut y elevacion 0.
+float3 casterVertex(float3 local,Item obj) {
+    if (renderMode.y==0) return local;
+    if (obj.size<=0 || roomTime()<0) return 0;
+    float3 q = lightCoord(obj.pos+local*obj.size,focusIndex());
+    float3 clipPos = float3(q.xy,4*q.z-2);
+    return (clipPos-obj.pos)/obj.size;
+}
+
+float coneWeight(float3 p,int j) {
+    float3 q = lightCoord(p,j);
+    float aperture = 1-smoothstep(0.89,0.91,length(q.xy));
+    float2 st = 0.5+q.xy*float2(0.5,-0.5);
+    float lit = sunShadow[0].SampleCmpLevelZero(sunCompare,st,q.z-0.00042);
+    return aperture * lit;
+}
+
+float3 cord(int index, float u) {
+    float seed = index * 2.39996;
+    float r = 0.21 + u * 8.5;
+    float offset = hash(index + 63) * 6.28;
+    float angle = seed + 0.54*sin(r*1.36 + offset) + 0.22*sin(r*2.42 - seed);
+    angle += (hash(index + 81)-0.5)*0.49*r;
+    float lift = pow(0.5 + 0.5*sin(r*3.1 + 2*seed), 3);
+    float3 p=float3(r*cos(angle),0.058+lift*(0.105+0.09*sin(seed)),r*sin(angle));
+    // Ondas viajeras. El extremo exterior queda anclado y el interior sube con retraso.
+    float t=max(0,time-71);
+    float freeSpan=1-smoothstep(0.56,1,u);
+    float release=smoothstep(0.2+offset,8+offset,t)*freeSpan;
+    float phase=2.8*r-1.66*t+seed;
+    float wave=sin(phase)+0.42*sin(phase*1.58+0.53*t);
+    float amp=0.40+0.73*hash(index+49);
+    p.y+=release*amp*(0.78+0.29*wave+0.16*sin(t+offset));
+    p.xz+=release*float2(cos(seed),sin(seed))*0.16*sin(phase+1.4);
+    return p;
+}
+
+float3 roomSurface(float3 pos, float3 normal, float3 view, int kind) {
+    bool floorMat = kind == 0;
+    bool ball = kind == 1;
+    float grain = cloudNoise(pos.xz * 117);
+    float albedo = floorMat ? 0.19 + 0.08*grain : (ball ? 0.048 : (kind==3 ? 0.37 : 0.013));
+    float3 result = 0;
+    [unroll] for(int j=0;j<4;j++) {
+        float3 l = normalize(lampPosition(j)-pos);
+        float3 halfDir = normalize(l+view);
+        float spec = saturate(dot(normal,halfDir));
+        float highlight = ball ? 4*pow(spec,245) + 0.12*pow(spec,54)
+                        : floorMat ? 0.075*pow(spec,16) : 1.35*pow(spec,76);
+        float rim = pow(1-saturate(dot(normal,view)),4);
+        float light = burst(j);
+        float direct = coneWeight(pos + normal*0.004,j);
+        float diffuse = saturate(dot(l,normal));
+        float shade = albedo*diffuse + (highlight + rim*0.31)*saturate(diffuse*12);
+        result.r += light*direct*shade*3.6;
+    }
+
+    return result;
+}
+// Frente ascendente en metros, compartido por el metal y los fragmentos.
+float frontHeight() {
+    return time<51 ? -10 : (time<66 ? (time-51)*1.44 : 21.6+(time-66)*2.68);
+}
+float erosion(float3 p) {
+    return p.y-frontHeight()+2.1*(mist3(p*0.88)-0.5);
+}
+"
+16 "" 6 0 0 1 1 1 1 0 0 0 0 "// @params Left|Center|Right|Deck lights
+float2 ndc = (uv * 2 - 1) * float2(rightAspect.w, -1);
+float3 ray = forwardLens.xyz + (rightAspect.xyz * ndc.x + upFocus.xyz * ndc.y) / forwardLens.w;
+if (roomTime() >= 0) return 0;
+return seaFog(eyeTime.xy + ray.xy * 42);"
+1 "" 1 8 0 1 0 0 0 0 0 0 0 "// @flat
+if (renderMode.y>0 && roomTime()<0) return 0;
+Item member = source[id];
+float3 axis = normalize(member.color);
+float3 refAxis = abs(axis.y) > 0.95 ? float3(1,0,0) : float3(0,1,0);
+float3 across = normalize(cross(axis, refAxis));
+float theta = uv.x * 2 * PI;
+float3 local = uv.y * member.color / member.size + across * cos(theta)
+             + cross(axis, across) * sin(theta);
+return casterVertex(local,member);"
+9 "" 2 2688 0 1 1 1 1 0 0 0 0 "// @params Steel|Braces|Cables|Platform
+if (roomTime() >= 0) {
+    int cable = id / 96;
+    int segment = id % 96;
+    float radius = 0.032 + 0.026 * hash(cable+1);
+    return beam(cord(cable,segment/96.0),cord(cable,(segment+1)/96.0),radius);
+}
+
+return lattice(id,k);"
+17 "" 4 0 0 1 0 0 0 0 0 0 0 "if (roomTime() >= 0) {
+
+    // Escamas alternadas en la funda. Perturbamos la normal a lo largo del cable.
+    float ring = (id % 96 + uv.y) * 1.6;
+    float rib = uv.x * 10 + floor(ring)*0.5;
+    float edge = frac(ring) - 0.25*cos(2*PI*rib);
+    float3 tangent = normalize(color);
+    float3 scaleNormal = normalize(n + tangent*0.26*sin(2*PI*edge)
+                                     + cross(n,tangent)*0.16*sin(2*PI*rib));
+    return roomSurface(p,scaleNormal,v,2)/0.14;
+}
+if(time>=51) {
+    float grain=hash(dot(floor(p*60),float3(17,53,97)));
+    clip(erosion(p)+1.85*(grain-0.5));
+}
+float diffuse = saturate(dot(n, normalize(float3(-0.5, 0.67, -0.45))));
+float3 steel = float3(0.005, 0.008, 0.011) * (0.49 + 3.2 * diffuse);
+if (abs(p.y - 20) < 0.6 || abs(p.y - 9.55) < 0.31)
+    steel *= float3(1.75, 0.56, 0.46);
+[unroll] for (int j = 3; j < 15; j++) {
+    float3 delta = beacon(j) - p;
+    steel += float3(0.087, 0.002, 0.001) * masterLight(j) /
+             (1 + 6 * dot(delta, delta));
+}
+return steel/0.14;"
+25 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+2 "" 1 100 0 1 0 0 0 0 0 0 0 "float t = roomTime();
+if (t<0) return renderMode.y>0 ? 0 : sphere(uv);
+if (id==14) return renderMode.y>0 ? 0 : float3(uv.x*2-1,0,uv.y*2-1);
+Item obj = source[id];
+if (obj.size==0) return 0;
+return casterVertex(figureVertex((int)obj.color.x,uv,t)*float3(obj.color.y,1,1),obj);"
+10 "" 2 15 0 1 1 1 1 0 0 0 0 "// @params Blink|Master|Fog bank|Wind
+float t = roomTime();
+if (t>=0) {
+    int form = formAt(t);
+    int rings = 1 + (t>=37.5) + (t>=40.7) + (t>=43.9);
+    int pieces = form==1 ? 12 : form==2 ? 4 : form==5 ? rings : form==7 ? 0 : 1;
+    item.pos = id==14 ? float3(0,0,0) : orbCenter();
+    item.size = id==14 ? 14 : (id<pieces ? 1 : 0);
+    // Ecos especulares alrededor del eje de la figura.
+    bool repeatShape = (t>22.3 && t<23.6)||(t>28 && t<29.4)||(t>42 && t<42.86);
+    if(repeatShape && id<14) {
+        int copyId=id/pieces;
+        item.size=copyId<3 ? 0.63 : 0;
+        item.pos.x += (copyId-1)*1.54;
+        item.pos.z += copyId==1 ? -0.22 : 0.32;
+        item.color=float3(id%pieces,copyId==1?1:-1,1);
+    } else item.color=float3(id,1,1);
+    return item;
+}
+item.pos = beacon(id);
+item.size = id < 3 ? 0.091 : 0.076;
+item.color = float3(1, 0.019, 0.007) * masterLight(id) * 15;"
+18 "" 4 0 0 1 0 0 0 0 0 0 0 "if (roomTime()>=0) {
+    if (id!=14) return roomSurface(p,n,v,1)/0.14;
+    float contact = lerp(smoothstep(0.08,0.8,length(p.xz)),1,smoothstep(1,11,roomTime()));
+    return roomSurface(p,float3(0,1,0),v,0)*contact/0.14;
+}
+return color*(0.25+pow(saturate(dot(n,v)),3))/0.14;"
+26 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+3 "" 1 3 0 1 0 0 0 0 0 0 0 "// @billboard
+return float3(uv * 2 - 1, 0);"
+11 "" 2 15 0 1 0 0 0 0 0 0 0 "if (roomTime() >= 0) { item.size=0; return item; }
+item.pos = beacon(id);
+item.size = id < 3 ? 1.24 : 0.67;
+item.color = float3(1, 0.012, 0.005) * masterLight(id);"
+19 "" 4 1 0 1 0 0 0 0 0 0 0 "float r = length(uv * 2 - 1);
+return color * (0.29 * exp(-6 * r) + 2.8 * exp(-24*r)) * saturate(1-r);"
+27 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+4 "" 27 144 0 0.029 3.8 2.7 0.58 0 0 0 0 "// @params Density|Light|Cone slope|Falloff
+float2 ndc = (uv * 2 - 1) * float2(rightAspect.w, -1) / forwardLens.w;
+float3 ray = normalize(forwardLens.xyz + rightAspect.xyz * ndc.x + upFocus.xyz * ndc.y);
+float depth = inputFrame.SampleLevel(linearClamp, uv, 0).a;
+float reach = min(60, depth / max(0.01, dot(ray, forwardLens.xyz)));
+
+float ds = reach / passData.y;
+float jitter = hash(dot(floor(uv * float2(1280,720)), float2(17,57)));
+float wind = time * args[10].w;
+float transmission = 1;
+float3 radiance = 0;
+float3 ruby = float3(1, 0.036, 0.016);
+
+// Sala. Conos recortados por la esfera y bruma rasante sobre el suelo.
+if (roomTime() >= 0) {
+    float4 levels = float4(burst(0),burst(1),burst(2),burst(3));
+    if (dot(levels,1) < 0.001) return 0;
+    int lampId = focusIndex();
+    float stepLen = min(reach,16) / 72;
+    [loop] for(int sampleId=0;sampleId<72;sampleId++) {
+        float3 pointWS = eyeTime.xyz + ray * ((sampleId+jitter)*stepLen);
+        float3 q = pointWS * float3(0.85,2.4,0.94) - float3(time*0.18,0,0);
+        float cloud = mist3(q) + 0.44*mist3(q.zxy*2.7 + 0.16*time);
+        float ground = exp(-3.3*max(0,pointWS.y));
+        float rho = (0.043 + ground*0.51) * smoothstep(0.2,1.14,cloud);
+        float extinction = 1-exp(-rho*stepLen);
+        float3 diff = lampPosition(lampId) - pointWS;
+        float scatter = levels[lampId]*coneWeight(pointWS,lampId)*8/(2+dot(diff,diff));
+
+
+        radiance += transmission*extinction*scatter*float3(1.45,0,0);
+        transmission *= 1-extinction;
+    }
+    return color*transmission + radiance;
+}
+[loop] for (int i = 0; i < (int)passData.y; ++i) {
+    float3 pos = eyeTime.xyz + ray * ((i + jitter) * ds);
+        float3 p = (pos - wind * float3(0.82,0,0.27)) * float3(0.22,0.46,0.21);
+    float warp = mist3(p.zxy * 0.62 + 13.7) - 0.5;
+    p += float3(1.4,1.8,-1.2) * warp;
+    float bank = mist3(p);
+    float fold = mist3(p.yzx * 2.13 + bank + wind * 0.07);
+    float wisp = mist3(p.zxy * 4.31 + fold - wind * 0.12);
+    float vapor = smoothstep(0.43,0.70,0.60*bank + 0.28*fold + 0.12*wisp);
+    float low = 1 - smoothstep(4,14,pos.y + bank*3);
+    float nearTower = 1 - smoothstep(3,10,length(pos.xz));
+    float density = k.x * (0.26 + vapor * (1.3 + 7.5 * nearTower)
+                          + 3.6 * args[10].z * low);
+    float opacity = 1 - exp(-max(0,density) * ds);
+    float3 ambient = lerp(float3(0.043,0.084,0.092),float3(0.103,0.095,0.107),
+                          smoothstep(16,35,pos.y)) * (0.83 + 0.39 * vapor);
+    float red = 0;
+
+        [unroll] for (int j = 0; j < 3; ++j) {
+        float3 delta = pos - beacon(j);
+        float dist2 = dot(delta,delta);
+        float radius = max(0.13, delta.y * k.z + 0.1);
+        float cone = 1 - smoothstep(0.14, 1, length(delta.xz) / radius);
+        float shaft = cone * smoothstep(-0.02,0.16,delta.y);
+        float halo = 0.42 * exp(-0.047 * dist2);
+        red += masterLight(j) * (shaft + halo) / (0.59 + k.w * dist2);
+
+        float3 deck = pos - beacon(j + 3);
+        float3 hub = pos - beacon(j + 6);
+        float3 base = pos - beacon(j + 9);
+        red += masterLight(j + 3) * (0.15 / (0.26 + dot(deck,deck))
+             + 0.08 / (0.4 + dot(hub,hub)) + 0.09 / (0.41 + dot(base,base)));
+    }
+    radiance += transmission * opacity * (ambient + ruby * k.y * red);
+    transmission *= 1 - opacity;
+    if (transmission < 0.006) break;
+}
+return color * transmission + radiance;"
+24 "" 12 0 0 1 1 1 1 0 0 0 0 "int formAt(float t) {
+    // Saltos de un golpe al anterior, incluso dentro de un haz.
+    if(t>12.1 && t<12.54) return 0;
+    if(t>20.2 && t<20.58) return 1;
+    if(t>26.4 && t<27.05) return 2;
+    if(t>48.5 && t<49.2) return 5;
+    if (t<11.7) return 0;
+    if (t<18.2) return 1;
+    if (t<24.6) return 2;
+    if (t<30.9) return 3;
+    if (t<34.2) return 4;
+    if (t<46.9) return 5;
+    if (t<62.6) return 6;
+    return 7;
+}
+
+float3 spinFigure(float3 p,float t) {
+    p.xy = turn(p.xy,0.31*t);
+    p.yz = turn(p.yz,0.47*t);
+    p.xz = turn(p.xz,0.54*t);
+    return p;
+}
+
+float2 polygonEdge(float u,float sides) {
+    float i = floor(u*sides);
+    float a = i*2*PI/sides;
+    float b = (i+1)*2*PI/sides;
+    return lerp(float2(cos(a),sin(a)),float2(cos(b),sin(b)),frac(u*sides));
+}
+
+// Las doce caras se orientan con los vertices de un icosaedro.
+float3 pentagon(int id,float2 uv) {
+    float a = id%2 ? 1 : -1;
+    float b = (id/2)%2 ? 1.618034 : -1.618034;
+    float3 base = normalize(float3(0,a,b));
+    float3 N = id<4 ? base : id<8 ? base.zxy : base.yzx;
+    float3 X = id<4 ? float3(0,a,0) : id<8 ? float3(0,0,a) : float3(a,0,0);
+    X = normalize(X-N*dot(X,N));
+    float2 edge = polygonEdge(uv.x,5)*uv.y;
+    return N*0.85 + 0.649342*(X*edge.x+cross(N,X)*edge.y);
+}
+
+float3 tetraVertex(int i) {
+    return float3(i<2 ? 1:-1,i%2 ? -1:1,(i==0||i==3)?1:-1)*0.775;
+}
+
+// Ondas concentricas sobre distancias geodesicas. Breves retrocesos escalonados.
+float3 waveSkin(float3 dir,float t) {
+    if(t<30.9) return dir*0.97;
+    float phase = fmod(t,3.8);
+    float clock = t-0.145*floor(max(0,phase-3.18)*9);
+    float h=0;
+    [unroll] for(int i=0;i<5;i++) {
+        float3 center=normalize(float3(sin(i*13.4+1),cos(i*2.7),sin(i*4.25-1)));
+        float age=frac(clock*0.39+i*0.417)*2.56;
+        float d=acos(clamp(dot(center,dir),-0.99999,0.99999))-age*1.27;
+        float envelope=exp(-5*d*d)*smoothstep(0,0.19,age)*(1-smoothstep(1.95,2.55,age));
+        h+=cos(27*d)*envelope;
+    }
+    return dir*(0.97+h*(0.052+0.054*smoothstep(47,54,t)));
+}
+float3 figureVertex(int id,float2 uv,float t) {
+    int form = formAt(t);
+    if (form==1) return spinFigure(pentagon(id,uv),t);
+    if (form==2) {
+        float3 edge = lerp(tetraVertex(id),tetraVertex((id+1)%4),uv.x);
+        return spinFigure(lerp(edge,tetraVertex((id+2)%4),uv.y),t);
+    }
+    if (form==3) {
+        float2 rim = polygonEdge(uv.x,4)*1.414214;
+        float2 tube = turn(polygonEdge(uv.y,4),PI/4)*0.255;
+        return spinFigure(float3(rim*(0.73+tube.x),tube.y),t);
+    }
+    if (form==5) {
+        float a = 2*PI*uv.x, b = 2*PI*uv.y;
+        float radius = 1.04-0.258*id + 0.058*cos(b);
+        float3 p = float3(cos(a)*radius,sin(a)*radius,0.058*sin(b));
+        float phase = (t-34.2)*0.81 + id*0.69;
+        p.yz = turn(p.yz,1.03*sin(phase));
+        p.xz = turn(p.xz,0.78*cos(phase*1.24));
+        p.xy = turn(p.xy,t*0.4+id*0.34);
+        return p;
+    }
+    return waveSkin(sphere(uv),t);
+}"
+32 "" 12 0 0 1 1 1 1 0 0 0 0 "Item lattice(int id,float4 k) {
+int leg = id % 3;
+int part = id / 3;
+
+// Tres tendidos por vano con 32 segmentos y extremos fijos.
+if (part >= 800) {
+    int lineId = (part - 800) / 32;
+    int segment = (part - 800) % 32;
+    return beam(wirePoint(leg, lineId, segment / 32.0),
+                wirePoint(leg, lineId, (segment + 1) / 32.0),
+                k.z * (lineId == 0 ? 0.036 : 0.022));
+}
+
+if (part < 540) {
+    int row = part / 9;
+    int side = (part / 3) % 3;
+    int type = part % 3;
+    float y = row * 0.54 - 4.1;
+    float3 a = corner(leg, side, y);
+    float3 b = corner(leg, side + 1, y);
+    float3 c = corner(leg, side, y + 0.54);
+    float3 d = corner(leg, side + 1, y + 0.54);
+    if (type == 0) return beam(a, c, k.x * (y < 20 ? 0.041 : 0.028));
+    if (type == 1) return beam(a, b, 0.017 * k.y);
+    if (row % 2) return beam(a, d, 0.018 * k.y);
+    return beam(b, c, 0.018 * k.y);
+}
+
+if (part < 555) {
+    int n = part - 540;
+    if (n == 0) return beam(mast(leg, 28), beacon(leg), 0.041);
+    float height = 28.1 + (n % 7) * 0.43;
+    float3 anchor = n < 8 ? platform(leg, 2.35) : float3(0, 20.3, 0);
+    return beam(mast(leg, height), anchor, 0.009 * k.z);
+}
+
+if (part < 735) {
+    int span = (part - 555) / 60;
+    int n = (part - 555) % 60;
+    float y = span == 2 ? 9.82 : 20.25;
+    float3 start = mast(leg, y);
+    float3 end = span == 1 ? platform(leg, 2.38) : mast((leg + 1) % 3, y);
+    float3 lateral = normalize(cross(end-start, float3(0,1,0))) * 0.29;
+    int side = n / 30;
+    float3 edge = side == 0 ? lateral : -lateral;
+    int section = (n % 30) / 5;
+    int type = n % 5;
+    float3 a = lerp(start, end, section / 6.0) + edge;
+    float3 b = lerp(start, end, (section + 1) / 6.0) + edge;
+    float3 drop = float3(0, span == 2 ? 0.47 : 0.69, 0);
+    if (type == 0) return beam(a, b, 0.052 * k.w);
+    if (type == 1) return beam(a - drop, b - drop, 0.042 * k.w);
+    if (type == 2) return beam(a, a - drop, 0.026 * k.w);
+    if (type == 3) return beam(a, b - drop, 0.024 * k.w);
+    return beam(a, a - 2 * edge, 0.024 * k.w);
+}
+if (part >= 790) {
+    int fixture = (part - 790) % 4;
+    if (part < 794) {
+        float3 bulb = beacon(3 + 3 * fixture + leg);
+        return beam(bulb, bulb - float3(0,0.52,0), 0.024);
+    }
+    float3 endPoint = platform(leg, 2.38);
+    float3 side = normalize(cross(endPoint - mast(leg,20.25), float3(0,1,0))) * 0.29;
+    float height = (part - 794) * 0.14;
+    return beam(endPoint - side - float3(0,height,0), endPoint + side - float3(0,height,0), 0.021);
+}
+int n = part - 735;
+int next = (leg + 1) % 3;
+if (n < 6) {
+    float top = 10 + 5 * (n / 2);
+    return beam(mast(leg, top), mast(next, top - 5 + (n % 2) * 10), 0.012 * k.z);
+}
+if (n < 26) {
+    float3 a = mast(leg, 12.8 + (n - 6) * 0.31);
+    return beam(a, a + float3(-0.55,0,0), 0.019);
+}
+if (n < 28) return beam(mast(leg, 12.8) - float3(0.46,0,0), mast(leg, 18.7) - float3(0.46,0,0), 0.018);
+if (n < 48) {
+    float u = (n - 28) * 0.05;
+    float3 a = lerp(mast(leg, 15), mast(next, 15), u);
+    float3 b = lerp(mast(leg, 15), mast(next, 15), u + 0.05);
+    return beam(a, b + float3(0, n % 2 ? 0.32 : -0.32, 0), 0.022);
+}
+float height = n < 50 ? 14.69 + (n-48)*0.63 : 19.46 + (n-50)*0.21;
+return beam(mast(leg,height), mast(next,height), 0.033);
+}
+// Campo solenoidal: cada componente es una derivada cruzada del potencial.
+float3 curlField(float3 p,float t) {
+    float3 q = p*2.7 + float3(0.52,-0.75,0.43)*t;
+    float3 r = p*5.3 - float3(0.65,0.37,0.54)*t;
+    return sin(q.yzx)-cos(q.zxy) + 0.36*(sin(r.zxy)-cos(r.yzx));
+}
+
+Item fragment(Item obj,uint id) {
+    float t = roomTime();
+    obj.size = 0;
+    if (t<0) {
+        // 96 estratos por pieza. Las 69 barras largas reciben 384 mas.
+        uint band=id/2688;
+        uint part=id%2688;
+        if(band>=96) {
+            uint extra=id-96*2688;
+            uint rail=extra%69;
+            part=rail<45 ? 1620+rail : (rail<63 ? 2205+rail-45 : 2283+rail-63);
+            band=96+extra/69;
+        }
+        bool longBar=(part>=1620 && part<1665) || (part>=2205 && part<2223)
+                   || (part>=2283 && part<2289);
+        Item bar=lattice(part,args[9]);
+        float span=length(bar.color);
+        float strata=longBar ? 480 : 96;
+        float density=clamp(span*128,18,strata)/strata;
+        // Intercalar los puntos activos para cubrir toda la longitud del perfil.
+        float phase=hash(part+41);
+        if(frac(band*density+phase)>=density) return obj;
+        float cycle=time*0.32+frac(band*0.618034+phase);
+        float age=frac(cycle);
+        float seed=part*13.7+band*41.11+floor(cycle)*113;
+        float a=hash(seed+81), b=hash(seed+38), c=hash(seed+101);
+        float3 origin=bar.pos+bar.color*((band+0.12+0.76*c)/strata);
+        // Evaluar el frente en el momento de nacimiento para no cortar las estelas.
+        float born=time-age/0.32;
+        float front=born<51 ? -10 : (born<66 ? (born-51)*1.44 : 21.6+(born-66)*2.68);
+        float dist=origin.y-front+2.1*(mist3(origin*0.88)-0.5);
+        float amount=0.006+0.035*smoothstep(20,58,born)+1-smoothstep(1.7,4.2,abs(dist));
+        if(dist < -2.2 || hash(seed+22)>amount) return obj;
+        float3 velocity=float3(1.15,2.85,0.44)*(0.65+0.94*a);
+        float3 drift=curlField(origin*0.54+age*velocity*0.35,time*0.68);
+        obj.pos=origin+age*(velocity+0.82*drift+0.38*float3(c-0.5,b-0.5,a-0.5));
+        obj.size=(0.006+0.029*b*b)*smoothstep(0,0.045,age)*(1-smoothstep(0.65,1,age));
+        obj.color=float3(a,b,c);
+        return obj;
+    }
+    float a=hash(id+17), b=hash(id+73), c=hash(id+239);
+    obj.color = float3(a,b,c);
+    if (id<320) {
+                float lift = smoothstep(1+5*a,10+3*b,t);
+        float radius = 1.18+1.46*b;
+        float angle = c*2*PI+0.13*t*lift;
+        obj.pos = float3(radius*cos(angle),0.024+lift*(0.2+1.8*a+0.14*sin(2*t+c*19)),radius*sin(angle));
+        obj.size = (0.009+0.028*c)*(1-smoothstep(48,58,t));
+        return obj;
+    }
+    if (t<51 || id>=5100) return obj;
+
+    // Ocho regiones discretas de una reticula esferica.
+    float patchId = id%8;
+    float born = 51.05 + 10.85*b;
+    float age = t-born;
+    if (age<0) return obj;
+    float azimuth = patchId*2.39996 + (a-0.5)*0.19;
+    float height = (fmod(patchId,3)-1)*0.49 + (c-0.5)*0.18;
+    float3 dir = float3(cos(azimuth)*cos(height),sin(height),sin(azimuth)*cos(height));
+    float3 p = waveSkin(dir,born);
+        float dt = min(age,5.0)/24;
+    [loop] for (int stepId=0;stepId<24;stepId++) {
+        float u = stepId*dt;
+        p += dt*(dir*exp(-1.85*u)*(0.78+0.68*a) + 0.33*curlField(p+dir*0.18,born+u)
+              - 0.47*p*smoothstep(0.45,2.1,u));
+    }
+        float driftAge = max(0,age-5);
+    p.xz = turn(p.xz,driftAge*(0.6+0.38*c));
+    p += 0.21*smoothstep(0,1.3,driftAge)*curlField(p,t);
+    float gather = smoothstep(60.5,65,t);
+    float3 core = float3(2*a-1,2*b-1,2*c-1);
+    core *= 1.08/(0.58+length(core));
+    // Al reunirse la nube, acelerar el flujo y sumar remolinos mas finos.
+    float drift=max(0,t-63);
+    float flowTime=t+0.38*drift;
+    float3 eddy=curlField(core,flowTime);
+    float3 detail=curlField(core*1.72+0.22*eddy,flowTime+0.64*drift);
+    core+=0.32*eddy+0.063*smoothstep(0,1.8,drift)*detail;
+    core.xz = turn(core.xz,t*0.66 + core.y*1.7);
+    core.yz = turn(core.yz,0.43*sin(t*0.71));
+    p = lerp(p,core,gather);
+    obj.pos = orbCenter()+p;
+    obj.pos.y = max(0.04,obj.pos.y);
+    obj.size = (0.006+0.016*a)*smoothstep(0,0.17,age);
+    return obj;
+}"
+5 "" 1 4 0 1 0 0 0 0 0 0 0 "// @flat
+Item obj = source[id];
+if (obj.size<=0) return 0;
+float3 vertex = sphere(uv);
+vertex.y *= 0.65+obj.color.x;
+vertex.xy = turn(vertex.xy,time*(0.34+obj.color.y)+obj.color.z*12);
+vertex.yz = turn(vertex.yz,time*0.63+obj.color.x*9);
+return casterVertex(vertex,obj);"
+13 "" 18 284544 0 1 1 1 1 0 0 0 0 "// @analytic
+if(roomTime()>=0 && id>=5100) { item.size=0; return item; }
+return fragment(item,id);"
+21 "" 4 0 0 1 0 0 0 0 0 0 0 "if(roomTime()<0) {
+    float3 key=normalize(float3(-0.4,0.75,-0.5));
+    float spec=pow(saturate(dot(n,normalize(v+key))),42);
+    float3 sky=float3(0.003,0.005,0.007)*(0.35+0.65*abs(n.y));
+    float3 result=sky+spec*float3(0.032,0.045,0.056);
+    [unroll] for(int j=0;j<6;j++){
+        float3 d=beacon(j)-p;
+        float glint=pow(saturate(dot(n,normalize(v+normalize(d)))),30);
+        result+=float3(1,0.018,0.006)*masterLight(j)*(0.003+0.084*glint)/(1+0.31*dot(d,d));
+    }
+    return result/0.14;
+}
+return roomSurface(p,n,v,3)/0.14;"
+29 "" 21 0 0 1 0 0 0 0 0 0 0 ""
+6 "" 25 2 0 0 0 1 1 0 0 0 0 ""
+12 "" 8 0 0 1 0 0 0 0 0 0 0 "// Agua sobre el objetivo. Coordenadas en alturas de pantalla.
+if(roomTime()>=0) return color;
+float aspect=rightAspect.w;
+float2 glass=(uv-0.5)*float2(aspect,1);
+float upward=smoothstep(0.45,0.95,forwardLens.y);
+float wet=0;
+float2 slope=0, blurVector=0;
+[loop] for(int i=0;i<144;i++){
+    float seed=i*17.37;
+    if(i>=96 && upward==0) break;
+    float cycle=time*(0.081+0.069*hash(seed+2))+hash(seed+7);
+    float age=frac(cycle);
+    seed+=floor(cycle)*71;
+    float angle=i*2.39996+0.9*(hash(seed+9)-0.5);
+    float2 axis=float2(cos(angle),sin(angle));
+    // Corona irregular. Se conserva libre la zona central.
+    float ring=0.68+0.36*hash(seed+1)+0.29*(cloudNoise(axis*2.9)-0.5);
+    float2 center=axis*float2(0.84,0.47)*ring;
+    float mass=hash(seed+4);
+    float radius=0.034+0.062*mass;
+    float adhesion=0.31+0.38*hash(seed+5);
+    float slide=smoothstep(adhesion,1,age);
+    float2 tangent=turn(float2(0,1),(hash(seed+3)-0.5)*1.95);
+    center+=tangent*slide*(0.036+0.124*mass);
+    float2 delta=(glass-center)/radius;
+    if(dot(delta,delta)>7) continue;
+    float life=smoothstep(0,0.17,age)*(1-smoothstep(0.68,1,age));
+    if(i>=96) life*=upward;
+    float2 across=float2(tangent.y,-tangent.x);
+    float2 q=float2(dot(delta,across),dot(delta,tangent));
+    // Perfil fijo por gota. Solo se trasladan el centro y la envolvente temporal.
+    float stretch=1+0.46*hash(seed+33);
+    q.y/=stretch;
+    q.x=q.x*stretch+(hash(seed+23)-0.5)*0.82*q.y*q.y;
+    q.x/=1+0.14*q.y;
+    float cover=(1-smoothstep(0.20,1.30,length(q)))*life;
+
+    // Mezcla continua para evitar cortes cuando se solapan dos gotas.
+    wet+=cover;
+    slope+=cover*(q.x*across+q.y*tangent);
+    blurVector+=cover*tangent*radius*(0.72+0.42*mass);
+}
+slope/=max(1,wet);
+blurVector/=max(1,wet);
+// Refraccion aire/agua y muestreo anisotropo del color que ya hay en la escena.
+float2 invAspect=float2(1/aspect,1);
+float2 filmUV=glass*float2(0.86,1.3);
+float edge=smoothstep(0.32,0.71,length(filmUV)+0.1*cloudNoise(glass*5));
+float film=edge*cloudNoise(glass*39)*cloudNoise(glass*13)*0.43;
+float2 bend=refract(float3(0,0,-1),normalize(float3(slope,1)),0.7519).xy;
+float2 sampleUV=uv+bend*0.076*invAspect;
+float3 streak=0;
+[unroll] for(int k=0;k<15;k++){
+    float u=k/14.0-0.5;
+    float2 shift=(float2(0,0.017)+blurVector)*invAspect*u;
+    streak+=inputFrame.SampleLevel(linearClamp,sampleUV+shift,0).rgb/15;
+}
+return lerp(color,streak,saturate(0.83*wet+film));"
+7 "" 36 0 0 0 0 0 0 0 0 0 0 ""
+15 "" 34 0 0 24.0 2.0 0.42 0.0 0 0 0 0 ""
+23 "" 28 1 0 0.18 3.483 1.86 1.0 0 0 0 0 ""
+31 "" 35 0 0 1.5 0.5 0.5 0.45 0.025 0 0 0 ""
+39 "" 33 0 0 0.06 0.1 0.0 0.5 0 0 0 0 ""
+47 "" 29 0 0 0.31 1.18 0.55 0.7 0 0 0 0 ""
+55 "" 30 0 0 0.72 0.63 0.58 0.025 0 0 0 0 ""
+63 "" 31 0 0 2.0 1.0 0.18 1.0 0 0 0 0 ""
+71 "" 32 0 0 1.0 0.0 0.2 0.019 0 0 0 0 ""
+79 "" 37 0 0 0 0 0 0 0 0 0 0 "float4 finishPS(Screen s):SV_Target {
+    float2 q=s.uv-.5;
+    int stage=(int)postParams.w;
+    float2 d=postParams.xy;
+    float4 center=scene.Load(int3(s.clip.xy,0));
+    float3 color=center.rgb;
+    int diagnostic=(int)grading.w;
+    if(diagnostic==4) return float4(saturate(center.aaa/14),1);
+    if(diagnostic==5) {
+        float c=circleOfConfusion(center.a)/max(.1,aperture.y);
+        return float4(saturate(float3(-c,1-abs(c)*5,c)),1);
+    }
+    if(diagnostic==10) return float4(color,1);
+    color=pow(saturate(color),1/2.2);
+    if(eyeTime.w>=80.5) {
+        // Apagar tambien el grano residual cuando el haz se extingue.
+        color*=smoothstep(80.75,80.89,eyeTime.w)*(1-smoothstep(87.57,87.80,eyeTime.w));
+    }
+    return float4(saturate(color)*smoothstep(0,.65,eyeTime.w),1);
+}"
+256 "" 9 0 0 1 43 -0.27 -6 2 0 16.8 0 0 ""
+257 "" 9 15999 0 0 21 0.17 -4 2 0 23.6 0 0 ""
+258 "" 9 16000 0 1 9.3 -0.17 1.56 2.4 0 0.98 0 0 ""
+259 "" 9 27999 0 0 6.45 -0.04 1.21 2.51 0 1.38 0 0 ""
+260 "" 9 28000 0 1 12 1.76 -3.7 2.26 0 18.9 0 0 ""
+261 "" 9 42999 0 0 7.8 0.83 2.18 2.26 0.6 20.25 -0.6 0 ""
+262 "" 9 43000 0 1 6.45 -0.04 1.21 2.51 0 1.38 0 0 ""
+263 "" 9 50999 0 0 5.3 0.09 0.78 2.57 0 1.47 0 0 ""
+264 "" 9 51000 0 1 0.38 -0.23 -4.4 1.24 0 15.8 0 0 ""
+265 "" 9 59999 0 0 0.41 0.21 -4.4 1.27 0.05 21.3 -0.06 0 ""
+266 "" 9 60000 0 1 16.3 -1.32 -1.9 1.54 0 25.9 0 0 ""
+267 "" 9 65999 0 0 11.3 -0.35 1.4 1.68 -0.3 28.05 0 0 ""
+268 "" 9 66000 0 1 6.1 0.38 10.2 2.08 -1.8 26.8 -0.6 0 ""
+269 "" 9 70999 0 0 2.1 1.63 5.6 2.1 0.22 26.8 -1.34 0 ""
+270 "" 9 71000 0 1 5.3 0.09 0.78 2.57 0 1.47 0 0 ""
+271 "" 9 80499 0 1 4.12 0.3 0.71 2.24 0 1.39 0 0 ""
+272 "" 9 87999 0 0 3.28 0.52 0.62 2.26 0 1.31 0 0 ""
+-1
+0.18 3.483 1.86 1 0.31 1.18 0.55 0.7 0.72 0.63 0.58 0.025 2 1 0.18 1 1 0 0.20 0.019 0.06 0.1 0 0.5 24 2 0.42 0
+0
+POSTSTACK
+FRINGE 1.5 0.5 0.5 0.45
+DOF 1
+STAGE 0 "Beacons / switches"
+STAGE 8 "Sequence and haze"
+STAGE 16 "Spotlights / switches"
+STAGE 1 "Steel section"
+STAGE 9 "Rigging / power cords"
+STAGE 17 "Wet galvanized steel"
+STAGE 25 "Draw pylons"
+STAGE 2 "Glass / orb and floor"
+STAGE 10 "Sequence / master"
+STAGE 18 "Red lens"
+STAGE 26 "Draw bulbs"
+STAGE 3 "Halo card"
+STAGE 11 "Light scatter"
+STAGE 19 "Bloom seed"
+STAGE 27 "Draw glints"
+STAGE 4 "Tower mist / low fog"
+STAGE 24 "Metamorphosis"
+STAGE 32 "Curl emitters"
+STAGE 5 "Shard mesh"
+STAGE 13 "Debris and eight vents"
+STAGE 21 "Obsidian fragments"
+STAGE 29 "Solid particles"
+STAGE 6 "Spot depth map"
+
+STAGE 12 "Rain and lens grime"
+

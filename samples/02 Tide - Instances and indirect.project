@@ -1,0 +1,89 @@
+STRATA11 12000 0
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 "" 1 7 0 0 0 0 0 0 0 0 0 "// @flat
+// @help Low resolution and flat normals turn a stretched sphere into a cut gem.
+float3 p = sphere(uv);
+return p * float3(.84, 1.52, .84);"
+8 "" 2 651 0 0.32 0.16 0 0 0 0 0 0 "// @params Spacing|Size
+// @help A row-major grid with alternate rows offset by half a cell.
+uint row = id / 31;
+float2 grid = float2(id % 31 + .5 * (row % 2), row) - float2(15, 10);
+item.pos = float3(grid.x, 0, .866 * grid.y) * k.x;
+item.size = k.y;
+item.angle = id * 2.4;
+item.color = 1;"
+16 "" 3 0 0 2.6 0.54 1.9 0 0 0 0 0 "// @params Frequency|Height|Speed
+// @help Change only height and tint. The second column inherits these animated positions.
+float a = length(item.pos.xz) * k.x - time * k.z;
+item.pos.y = k.y * sin(a);
+item.color = lerp(float3(.016, .09, .19), float3(.1, .85, .82), .5 + .5 * sin(a));"
+24 "" 4 0 0 48 0.65 0 0 0 0 0 0 "// @params Gloss|Rim
+// @help The half vector follows the eye. Raise Gloss to sharpen the highlight.
+float3 key = normalize(float3(-.6, .9, -.35));
+float diffuse = saturate(dot(n, key));
+float highlight = pow(saturate(dot(n, normalize(key + v))), max(1, k.x));
+float rim = pow(1 - saturate(dot(n, v)), 3);
+return color * (.09 + .91 * diffuse) + highlight * 1.6 + float3(.25, .68, 1) * rim * k.y;"
+32 "" 5 0 0 0 0 0 0 0 0 0 0 ""
+1 "" 10 0 0 0 0 0 0 0 0 0 0 ""
+9 "" 1 8 0 0 0 0 0 0 0 0 0 "// @help The same unit sphere is scaled by every Item. Inspect the mesh with F3.
+return sphere(uv);"
+17 "" 3 0 0 0.38 0.36 0 0 0 0 0 0 "// @params Lift|Cutoff
+// @help Zero size marks cells for removal by Indirect. Lower Cutoff to reveal more points.
+item.size = item.pos.y > k.y ? .055 : 0;
+item.pos.y += k.x;
+item.color = float3(4, 1.1, .12);"
+25 "" 21 0 0 0 0 0 0 0 0 0 0 ""
+7 "" 6 0 0 0 0 0 0 0 0 0 0 "// @help Mix a dark horizon and a cool halo in normalized screen space.
+float2 q = uv - float2(.48, .43);
+return float3(.003, .005, .014) + float3(.024, .045, .086) * exp(-9 * dot(q, q));"
+256 "" 9 0 0 2 7.7 0.36 4.7 1.95 0 0 0 0 ""
+-1
+0 0 1 1 .37 .83 .52 .72 0 0 0 .28 0 1 .18 1 1 0 .21 .008 .13 0 0 .5 0 1 0 0
+0
+STAGE 0 "Cut gem"
+STAGE 8 "Hex lattice"
+STAGE 16 "Radial wave"
+STAGE 24 "Porcelain"
+STAGE 32 "Draw copies"
+STAGE 1 "Reuse lattice"
+STAGE 9 "Round mesh"
+STAGE 17 "Crest markers"
+STAGE 25 "Only crests"
+STAGE 7 "Midnight"
+STAGE 256 "View"

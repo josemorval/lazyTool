@@ -1,0 +1,200 @@
+STRATA11 18000 0
+1 0 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 0 1 0.5 1
+5 1 1 0.5 1
+5 2 1 0.5 1
+1 0 0.18 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 3 1 0.5 1
+5 4 1 0.5 1
+5 5 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 6 1 0.5 1
+5 7 1 0.5 1
+5 8 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 9 1 0.5 1
+5 10 1 0.5 1
+0 0 1 0.5 1
+0 "" 11 0 0 1 1 1 1 0 0 0 0 "// @outputs Haze|Gravity|Stiffness|Pressure gain|Specular
+// @params Gravity|Stiffness|Viscosity|Rotation
+// @help Density uses the poly6 kernel. Raise stiffness for tighter packing or viscosity to damp splashes. Particle colors read local pressure from vi.w.
+#define BALLS 256
+#define PLANAR 0
+
+struct Body {
+    float4 pr;
+    float4 vi;
+};
+RWStructuredBuffer<Body> trajectory : register(u1);
+StructuredBuffer<Body> states : register(t8);
+Buffer<float2> drive : register(t5);
+#define HZ 90
+Body sampleBody(uint i) {
+    float tick = clamp(eyeTime.w * HZ, 0, 2462.999);
+    uint k = (uint)tick * BALLS + i % BALLS;
+    Body a = states[k], b = states[k + BALLS];
+    a.pr = lerp(a.pr, b.pr, frac(tick));
+    a.vi = lerp(a.vi, b.vi, frac(tick));
+    return a;
+}
+
+// Integrate in the rotating tank frame. Gravity rotates relative to the walls.
+float tankAngle(float t) {
+#if PLANAR
+    return pbdParams.w * (.53 * sin(t * 1.52) + .13 * sin(t * .71));
+#else
+    return pbdParams.w * (.71 * t + .18 * sin(t * 1.7));
+#endif
+}
+float3 paletteSPH(float p) {
+    float3 cold =
+        lerp(float3(.018, .11, .44), float3(.025, 1.08, 1.16), smoothstep(0, .35, p));
+    float3 hot = lerp(float3(1, .76, .19), float3(2.5, .105, .02), smoothstep(.68, 1, p));
+    return lerp(cold, hot, smoothstep(.35, .68, p));
+}
+groupshared float3 positions[BALLS], velocities[BALLS];
+groupshared float2 fields[BALLS];
+[numthreads(BALLS, 1, 1)]
+void solveCS(uint id : SV_GroupIndex) {
+    uint first = (uint)passData.x;
+#if PLANAR
+    const float spacing = .129, H = .259, rest = 3.12;
+    const float3 bounds = float3(2.3, 1.26, 1);
+    float3 seed = float3((id % 16) * spacing - 2.17, (id / 16) * spacing - 1.11, 0);
+#else
+    const float spacing = .282, H = .568, rest = 4.92;
+    const float3 bounds = float3(1.63, 1.63, 1.63);
+    float3 seed = float3((id % 8) * spacing - 1.33, (id / 64) * spacing - .42,
+                         ((id / 8) % 8) * spacing - .97);
+#endif
+    float rad = spacing * .455, dt = 1.0 / HZ;
+    Body b;
+    if (first == 0) {
+        b.pr = float4(seed + float3(hash(id), hash(id + 97), 0) * .004, rad);
+        b.vi = 0;
+        trajectory[id] = b;
+    } else
+        b = trajectory[first * BALLS + id];
+    float3 p = b.pr.xyz, v = b.vi.xyz;
+    [loop] for (uint tick = first + 1; tick <= (uint)passData.y; tick++) {
+        float t = tick * dt;
+        float2 control = drive[tick] * pbdParams.xy;
+        positions[id] = p;
+        velocities[id] = v;
+        GroupMemoryBarrierWithGroupSync();
+        float rho = 0;
+        [loop] for (uint j = 0; j < BALLS; j++) {
+            float3 r = p - positions[j];
+            float w = saturate(1 - dot(r, r) / (H * H));
+            rho += w * w * w;
+        }
+        float excess = max(0, rho / rest - 1);
+        fields[id] = float2(rho, excess * control.y);
+        GroupMemoryBarrierWithGroupSync();
+        float3 force = 0;
+        [loop] for (uint k = 0; k < BALLS; k++) {
+            float3 r = p - positions[k];
+            float rr = dot(r, r);
+            if (rr < H * H && k != id) {
+                float d = sqrt(max(rr, 1e-8)), w = 1 - d / H;
+                float2 neighbor = fields[k];
+                float pressure = fields[id].y + neighbor.y;
+                float3 grad = (r / d) * w * w * pressure * (155 / spacing);
+                float3 visc = (velocities[k] - v) * w * 9 * pbdParams.z;
+                force += (grad + visc) / neighbor.x;
+                force += (r / d) * max(0, .86 - d / spacing) * 225;
+            }
+        }
+        GroupMemoryBarrierWithGroupSync();
+        float a = tankAngle(t), prev = tankAngle(t - dt), next = tankAngle(t + dt);
+        float omega = (next - prev) * .5 * HZ, alpha = (next + prev - 2 * a) * HZ * HZ;
+        force.xy += turn(float2(0, -9.8 * control.x), -a) + omega * omega * p.xy +
+                    2 * omega * float2(v.y, -v.x) + alpha * float2(p.y, -p.x);
+        v = (v + force * dt) * .998;
+        v *= min(1, 6 * rsqrt(max(1e-6, dot(v, v))));
+        p += dt * v;
+        [unroll] for (int axis = 0; axis < 3; axis++) {
+            float edge = bounds[axis] - rad;
+            if (abs(p[axis]) > edge) {
+                p[axis] = sign(p[axis]) * edge;
+                v[axis] *= -.23;
+            }
+        }
+#if PLANAR
+        p.z = 0;
+        v.z = 0;
+#endif
+        b.pr = float4(p, rad);
+        b.vi = float4(v, saturate(excess * 3.7 * control.y));
+        trajectory[tick * BALLS + id] = b;
+    }
+}"
+8 "" 1 16 0 1 0 0 0 0 0 0 0 "return sphere(uv);"
+16 "" 2 256 0 1 0 0 0 0 0 0 0 "// @params Radius scale
+// @help Transform the simulated positions from tank space to world space. Pressure moves the palette from blue to gold to red.
+Body b = sampleBody(id);
+item.pos = float3(turn(b.pr.xy, tankAngle(time)), b.pr.z);
+item.size = b.pr.w * k.x;
+item.color = paletteSPH(pow(saturate(b.vi.w * controls.z * 4.4), .7));"
+24 "" 4 0 0 1 0 0 0 0 0 0 0 "// @help Use the pressure tint from the simulated marker and add a view-dependent highlight.
+float3 r = reflect(-v, n);
+float spec = pow(saturate(dot(r, normalize(float3(-.6, .88, -.43)))), 55);
+float rim = pow(1 - saturate(dot(n, v)), 3);
+return color * (.42 + .76 * saturate(n.y + .2)) + spec * 3.8 * controls.w +
+       rim * float3(.12, .31, .52);"
+32 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+1 "" 1 16 0 1 0 0 0 0 0 0 0 "// @help Twelve narrow rails outline the physical bounds of the rotating box.
+float2 side = float2((id & 1) ? 1 : -1, (id & 2) ? 1 : -1) * 1.63;
+float2 section = side + .013 * float2(cos(uv.x * 2 * PI), sin(uv.x * 2 * PI));
+float3 q = float3(section, (uv.y * 2 - 1) * 1.63);
+q = id < 4 ? q : id < 8 ? q.zxy : q.yzx;
+q.xy = turn(q.xy, tankAngle(time));
+return q;"
+9 "" 2 12 0 1 0 0 0 0 0 0 0 "item.color = float3(.38, .66, .92);"
+17 "" 4 0 0 1 0 0 0 0 0 0 0 "return color * (.44 + pow(saturate(dot(n, v)), 3) * 1.4);"
+25 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+2 "" 6 0 0 1 0 0 0 0 0 0 0 "// @help Reconstruct the background behind the spheres using normalized screen coordinates.
+float2 q = uv - .5;
+return float3(.014, .028, .065) * (.28 + 1.6 * exp(-7 * dot(q, q))) +
+       float3(.12, .055, .025) * pow(uv.y, 4);"
+3 "" 25 7 0 -42 51 2.45 .83 1 .83 .64 1.3 ""
+11 "" 25 7 0 124 22 1.65 .68 .27 .62 1 1.4 ""
+256 "" 9 0 0 2 8.6 0.42 2.4 2.44 0 0 0 -0.55 ""
+257 "" 9 5600 0 2 8 -0.52 1.1 2.38 0 0 0 -0.8 ""
+258 "" 9 12200 0 2 8.2 0.17 3.8 2.51 0 0 0 -1 ""
+259 "" 9 17999 0 2 8.6 0.42 2.4 2.44 0 0 0 -0.55 ""
+-1
+0.3 7 1 1 0.26 1.15 0.55 0.75 0.22 0.35 0.45 0.12 1 1.04 0.18 1 1 0 0.18 0.004 0.16 0.43 0 0.48 0 1 1 0.34
+0
+STAGE 0 "Volume SPH"
+STAGE 8 "Drop mesh"
+STAGE 16 "Read motion"
+STAGE 24 "Pressure tint"
+STAGE 32 "Draw fluid"
+STAGE 1 "Tank edges"
+STAGE 9 "Tank frame"
+STAGE 17 "Frame finish"
+STAGE 25 "Draw frame"
+STAGE 2 "Backdrop"
+STAGE 3 "Key light"
+STAGE 11 "Fill light"

@@ -1,0 +1,519 @@
+STRATA11 28000 0
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 "" 12 0 0 0 0 0 0 0 0 0 0 "// @help Lengths are in metres. Eight storeys surround a clear central well.
+// A2 writes the solid list once per frame. B1 uses the same dimensions for shadows.
+#define FLOORS 8
+#define MEMBERS 32
+#define BLOCKS 256
+#define FACE_W 16
+#define FACE_H 64
+#define FACE_N 1024
+static const float pitch = 5.1;
+static const float startY = -4;
+static const float spine = 3.12;
+static const float outer = 7.8;
+float floorY(int level) { return startY + level * pitch; }
+float grainHash(float2 v) {
+    float3 p = frac(v.xyx * float3(.1031, .103, .0973));
+    p += dot(p, p.yzx + 33.33);
+    return frac((p.x + p.y) * p.z);
+}
+float valueNoise(float2 p) {
+    float2 a = floor(p), u = frac(p);
+    u = u * u * (3 - 2 * u);
+    return lerp(lerp(grainHash(a), grainHash(a + float2(1, 0)), u.x),
+                lerp(grainHash(a + float2(0, 1)), grainHash(a + 1), u.x), u.y);
+}
+float granite(float2 p) {
+    float sum = 0;
+    [unroll] for (int j = 0; j < 5; j++) {
+        sum += valueNoise(p) * (.52 * exp2(-float(j)));
+        p = turn(p, .57) * 2.09 + 3.1;
+    }
+    return sum;
+}
+float3 quarterTurn(float3 p, int j) {
+    if (j % 4 == 1)
+        return float3(-p.z, p.y, p.x);
+    if (j % 4 == 2)
+        return float3(-p.x, p.y, -p.z);
+    if (j % 4 == 3)
+        return float3(p.z, p.y, -p.x);
+    return p;
+}
+Item slab(float3 centre, float3 dims, int wall) {
+    Item m = (Item)0;
+    m.pos = quarterTurn(centre, wall);
+    m.color = abs(quarterTurn(dims * .5, wall));
+    m.size = 1;
+    return m;
+}
+Item structure(int index) {
+    int level = index / MEMBERS;
+    int j = index % MEMBERS;
+    int side = j % 4;
+    float y = floorY(level);
+    float mid = y + pitch * .5;
+    // Piers project slightly past the girders. Their staggered edges catch the light.
+    if (j < 4)
+        return slab(float3(spine, mid, spine), float3(.91, pitch, .91), side);
+    if (j < 8)
+        return slab(float3(0, y + .34, spine), float3(6.1, .68, .59), side);
+    if (j < 12)
+        return slab(float3(spine, mid, outer - .56), float3(1.05, pitch, 1.08), side);
+    if (j < 16)
+        return slab(float3(spine, y + .34, (spine + outer) * .5),
+                    float3(.56, .74, outer - spine), side);
+    if (j < 20)
+        return slab(float3(0, y + .48, outer - .65), float3(15.6, .96, 1.04), side);
+    if (j < 24)
+        return slab(float3(0, mid, outer + .24), float3(16.6, pitch, .49), side);
+    if (j < 28)
+        return slab(float3(-spine, y + .34, (spine + outer) * .5),
+                    float3(.56, .74, outer - spine), side);
+    // Squared lintels cut across different bays at each height.
+    if (j == 28 && level > 1 && level % 3 != 0)
+        return slab(float3(0, y + .34, level == 4 ? 1.59 : -1.84), float3(6.32, .42, .49),
+                    level % 4);
+    if (j == 29 && level >= 6)
+        return slab(float3(0, y + .34, -1.47), float3(6.29, .49, .5), (level + 1) % 4);
+    return slab(float3(.14, y + 2.64 + .16 * side, outer - .56), float3(14.98, .46, .54),
+                side);
+}
+// A globe hangs from a bracket inside the horizontal beam. Each landing also has a recessed light.
+float3 globe(int level) {
+    return quarterTurn(float3((level % 2 == 0 ? 1 : -1) * (level == 2 ? .4 : 1.75),
+                              floorY(level) - .35, spine - .66),
+                       (level * 3 + 1) % 4);
+}
+float3 recess(int level) {
+    return quarterTurn(float3(-.9, floorY(level) + 2.35, 6.35), (level * 3 + 3) % 4);
+}
+float3 glassColor(int level) {
+    return level % 3 == 0 ? float3(.64, .89, 1) : float3(.88, 1, .835);
+}
+// The glass, the halo and its light on the masonry share a single dimmer.
+// The gallery stays on its own circuit when the shaft lights briefly dip.
+float circuit() {
+    float onset = smoothstep(.35, 2.38, time);
+    float dip = smoothstep(14.55, 14.71, time) * (1 - smoothstep(14.83, 15.46, time));
+    float echo = smoothstep(15.58, 15.72, time) * (1 - smoothstep(15.73, 16.12, time));
+    return (.09 + .91 * onset) * (1 - .9 * dip - .41 * echo);
+}
+float3 rayFor(float2 st) {
+    float2 ndc = (st * 2 - 1) * float2(1, -1) - sampleInfo.yz;
+    return normalize(forwardLens.xyz * forwardLens.w +
+                     rightAspect.xyz * ndc.x * rightAspect.w + upFocus.xyz * ndc.y);
+}"
+1 "" 17 1572864 0 0 0 0 0 0 0 0 0 "// @help Trace static direct lighting and ambient visibility on each concrete face when Feedback resets.
+// Lighting stays attached to the structure during camera motion. A seek rebuilds the same deterministic atlas.
+if (!reset)
+    return item;
+int faceIndex = id / FACE_N;
+int member = faceIndex / 6;
+int face = faceIndex % 6;
+Item box = buf_solid[member];
+float3 N, U, V;
+frameFor(box.color, face, N, U, V);
+float2 cell = float2(id % FACE_W, (id / FACE_W) % FACE_H) / float2(FACE_W - 1, FACE_H - 1);
+float3 pos = box.pos + box.color * (N + (.995 * 2 * cell.x - .995) * U +
+                                    (.995 * 2 * cell.y - .995) * V);
+float3 start = pos + N * .023;
+int storey = member / MEMBERS;
+float3 direct = 0, spill = 0;
+int low = max(0, storey - 1), high = min(FLOORS - 1, storey + 1);
+// A disc of four samples produces a stable penumbra even on the first frame.
+[loop] for (int level = low; level <= high; level++) {
+    [loop] for (int type = 0; type < 2; type++) {
+        float3 origin = type == 0 ? globe(level) : recess(level);
+        float3 delta = origin - start;
+        float r2 = dot(delta, delta);
+        float3 L = delta * rsqrt(max(.001, r2));
+        float facing = dot(N, L);
+        if (facing <= 0 || r2 > 122)
+            continue;
+        float3 across =
+            normalize(cross(L, abs(L.y) < .96 ? float3(0, 1, 0) : float3(0, 0, 1)));
+        float3 up = cross(across, L);
+        float visible = 0;
+        [loop] for (int tap = 0; tap < 5; tap++) {
+            float a = 2 * PI * tap / 5;
+            float3 lightPoint =
+                origin + (cos(a) * across + sin(a) * up) * (type == 0 ? .155 : .38);
+            visible += .2 * clearSegment(start, lightPoint, member, low, high);
+        }
+        float3 irradiance =
+            glassColor(level) * (type == 0 ? 12.62 : 17.4) * facing / (1.18 + r2);
+        if (type == 0)
+            direct += irradiance * visible;
+        else
+            spill += irradiance * visible;
+    }
+}
+// Sample the cosine hemisphere. Count nearby occluders more strongly than distant ones.
+float freeSpace = 0;
+[loop] for (int s = 0; s < 16; s++) {
+    float radial = (s + .5) / 16.0;
+    float a = s * 2.39996323 + face * 1.17;
+    float3 dir = sqrt(radial) * (U * cos(a) + V * sin(a)) + N * sqrt(1 - radial);
+    float d = hitDistance(start, dir, member, low, high, 3.8);
+    freeSpace += smoothstep(.0, 3.8, d) / 16;
+}
+item.pos = direct;
+item.color = spill;
+item.size = freeSpace;
+item.angle = 0;"
+2 "" 12 0 0 0 0 0 0 0 0 0 0 "// @help FACE_H follows the longest dimension. This gives slender girders more detail along their span.
+void frameFor(float3 halfSize, int face, out float3 normal, out float3 u, out float3 v) {
+    int axis = face / 2;
+    float3 X = float3(1, 0, 0), Y = float3(0, 1, 0), Z = float3(0, 0, 1);
+    normal = (axis == 0 ? X : axis == 1 ? Y : Z) * (face % 2 == 0 ? 1 : -1);
+    u = axis == 0 ? Z : X;
+    v = axis == 1 ? Z : Y;
+    if (dot(u, halfSize) > dot(v, halfSize)) {
+        float3 old = u;
+        u = v;
+        v = old;
+    }
+}
+// Slab intersection. The origin is offset away from its own face to avoid acne.
+float hitDistance(float3 p, float3 direction, int self, int low, int high, float limit) {
+    float3 inv = 1.0 / (lerp(-1.0, 1.0, step(0, direction)) * max(abs(direction), .00001));
+    [loop] for (int index = low * MEMBERS; index < (high + 1) * MEMBERS; index++) {
+        if (index == self)
+            continue;
+        Item box = buf_solid[index];
+        float3 centre = (box.pos - p) * inv;
+        float3 extent = box.color * abs(inv);
+        float3 a = centre - extent, b = centre + extent;
+        float entry = max(0, max(a.x, max(a.y, a.z)));
+        float leave = min(b.x, min(b.y, b.z));
+        if (leave > entry)
+            limit = min(limit, entry);
+    }
+    return limit;
+}
+float clearSegment(float3 start, float3 endPoint, int self, int low, int high) {
+    return step(.9999, hitDistance(start, endPoint - start, self, low, high, 1));
+}
+float4 tileAt(int index, float spillPower) {
+    Item lit = buf_atlas[index];
+    return float4(lit.pos * circuit() + lit.color * spillPower, lit.size);
+}
+float4 lighting(int member, float3 p, float3 n, float spillPower) {
+    Item m = buf_solid[member];
+    float3 an = abs(n);
+    int axis = an.x > an.y && an.x > an.z ? 0 : an.y > an.z ? 1 : 2;
+    int face = axis * 2 + (n[axis] < 0 ? 1 : 0);
+    float3 N, U, V;
+    frameFor(m.color, face, N, U, V);
+    float3 q = (p - m.pos) / m.color;
+    float2 st =
+        saturate(.5 + .5 * float2(dot(q, U), dot(q, V))) * float2(FACE_W - 1, FACE_H - 1);
+    int2 base = min((int2)floor(st), int2(FACE_W - 2, FACE_H - 2));
+    float2 t = st - base;
+    int first = (member * 6 + face) * FACE_N + base.x + base.y * FACE_W;
+    return lerp(
+        lerp(tileAt(first, spillPower), tileAt(first + 1, spillPower), t.x),
+        lerp(tileAt(first + FACE_W, spillPower), tileAt(first + FACE_W + 1, spillPower), t.x),
+        t.y);
+}"
+3 "" 1 24 0 0 0 0 0 0 0 0 0 "// @help Black enamel pipes with cast iron flanges, coupling sleeves and thin brass collars.
+int part = id % 7;
+float r = part == 0 ? .255 : part == 1 ? .29 : part == 2 ? .31 : part < 5 ? .35 : .36;
+float height = part == 0   ? (pitch + .012) * 24 / 22
+               : part == 1 ? .58
+               : part == 2 ? .26
+               : part < 5  ? .075
+                           : .03;
+// Keep the full bore continuous through the collars at each floor boundary.
+float y = part == 0 ? 0
+                    : pitch * .5 + (part == 3   ? -.132
+                                    : part == 4 ? .132
+                                    : part == 5 ? .185
+                                    : part == 6 ? -.185
+                                                : 0);
+float a = uv.x * 2 * PI;
+r *= saturate(min(uv.y, 1 - uv.y) * 24);
+return float3(cos(a) * r, y + (uv.y - .5) * height, sin(a) * r);"
+4 "" 1 24 0 0 0 0 0 0 0 0 0 "// @help Lamp units combine glass, a black pedestal and two gasket rings.
+int section = id % 4;
+if (section == 0)
+    return sphere(uv) * float3(.204, .221, .204);
+float a = uv.x * 2 * PI;
+float r = section == 1 ? .153 : .183;
+r *= saturate(min(uv.y, 1 - uv.y) * 24);
+float y = section == 1 ? .275 : section == 2 ? .18 : .365;
+return float3(r * cos(a), y + (uv.y - .5) * (section == 1 ? .26 : .036), r *sin(a));"
+5 "" 1 4 0 0 0 0 0 0 0 0 0 "// @help Terminate the shaft with a square skylight at the vanishing point.
+return float3(uv.x * 2 - 1, 0, uv.y * 2 - 1);"
+6 "" 1 4 0 0 0 0 0 0 0 0 0 "// @help Tiny tetrahedral flecks catch the localized light of the bulbs.
+return sphere(uv);"
+8 "" 16 256 0 0 0 0 0 0 0 0 0 "// @help Every entry stores a centre and three half extents, shared by geometry and light transport.
+result[id] = structure(id);"
+9 "atlas" 14 0 0 0 0 0 0 0 0 0 0 ""
+10 "" 1 8 0 0.0250000004 0 0 0 0 0 0 0 "// @flat
+// @params Edge radius
+// @help An eight-sided ring gives each beam a real bevel. Orient its long axis along the longest half extent.
+float3 halfSize = buf_solid[id].color;
+int axis = halfSize.y >= max(halfSize.x, halfSize.z) ? 1 : halfSize.x >= halfSize.z ? 0 : 2;
+float3 N, U, V;
+frameFor(halfSize, axis * 2, N, U, V);
+float2 h = float2(dot(U, halfSize), dot(V, halfSize));
+int corner = (int)round(uv.x * 8) % 8;
+float2 side = float2(corner == 0 || corner >= 5 ? -1 : 1, corner < 2 || corner == 7 ? -1 : 1);
+float edge = min(k.x, .35 * min(h.x, h.y));
+float2 cut = (corner / 2) % 2 == 0 ? float2(edge, 0) : float2(0, edge);
+float2 xy = side * (h - cut) * saturate(min(uv.y, 1 - uv.y) * 8);
+float y = clamp((uv.y - .5) * 8 / 3, -1, 1);
+return U * xy.x + V * xy.y + N * (dot(halfSize, N) * y);"
+11 "" 2 112 0 0 0 0 0 0 0 0 0 "// @help Offset a matching pair behind the piers. Each group of seven parts makes one length of pipe.
+int storey = (id / 7) % FLOORS;
+item.pos = float3(3.91, floorY(storey) + pitch * .5, 2.19);
+if (id >= 7 * FLOORS)
+    item.pos.xz = -item.pos.zx;
+item.size = 1;
+item.color = id % 7 >= 5 ? float3(.028, .039, .041) : float3(.011, .018, .026);"
+12 "" 2 32 0 0 0 0 0 0 0 0 0 "// @help Globe centers are shared with the light baker and the atmospheric pass.
+int level = (id / 4) % FLOORS;
+item.pos = globe(level);
+item.size = 1;
+item.color = glassColor(level);"
+13 "" 2 1 0 0 0 0 0 0 0 0 0 "// @help Raise the ceiling with the last floor.
+item.pos = float3(0, floorY(FLOORS), 0);
+item.size = 8.5;"
+14 "" 2 20000 0 0.00999999978 0.519999981 0 0 0 0 0 0 "// @params Radius|Speed
+// @help Stable seeded trajectories allow scrubbing. Fade particles as they cross the floor.
+float3 seed = float3(hash(id), hash(id + 721), hash(id + 10001));
+float3 p = (seed - .5) * float3(10, 0, 10);
+p.y = seed.y * 34 - 2;
+p.x += .59 * sin(time * .45 + id);
+p.z += .36 * cos(time * .72 + id);
+p.y += .75 * sin(time * k.y + id * 13.7);
+int level = clamp((int)round((p.y - startY) / pitch), 0, 7);
+float light = 1 / (.4 + dot(p - globe(level), p - globe(level)));
+item.pos = p;
+item.angle = 0;
+item.size = k.x * (.1 + .86 * hash(id + 83)) * smoothstep(.5, 2, length(eyeTime.xyz - p));
+item.color = glassColor(level) * (.073 + 2.35 * light * circuit());"
+16 "solid" 14 0 0 0 0 0 0 0 0 0 0 ""
+18 "" 2 256 0 0 0 0 0 0 0 0 0 "// @help Read back each centre. The instance id also selects the matching tile of baked light.
+item.pos = buf_solid[id].pos;
+item.size = 1;
+item.angle = 0;
+item.color = 1;"
+19 "" 4 0 0 4 126 0 0 0 0 0 0 "// @params Specular|Roughness
+// @help Layer a broad reflection of the walls and tight highlights from the maintenance lamps.
+float3 c = color * (.54 + .4 * valueNoise(p.xy * 15));
+float3 r = reflect(-v, n);
+c += float3(.044, .075, .096) * (.15 + pow(1 - saturate(dot(n, v)), 3)) * pow(abs(r.x), 5) *
+     (.53 + .81 * valueNoise(p.xz * 32));
+[unroll] for (int j = 0; j < FLOORS; j++) {
+    float3 vecTo = globe(j) - p;
+    float3 L = normalize(vecTo);
+    c += k.x * circuit() * glassColor(j) * pow(saturate(dot(n, normalize(v + L))), k.y) /
+         (1 + dot(vecTo, vecTo));
+}
+return c;"
+20 "" 4 0 0 10.1999998 0 0 0 0 0 0 0 "// @params Intensity
+// @help Keep the shell bright enough for a small bloom halo. The fixture underneath stays dark.
+return id % 4 == 0 ? k.x * circuit() * color * (.7 + .3 * saturate(dot(n, v)))
+                   : float3(.033, .039, .037) * (.4 + .56 * n.y);"
+21 "" 4 0 0 0.800000012 0.529999971 0 0 0 0 0 0 "// @params Grate width|Light
+// @help The lattice is in world space, viewed at a grazing angle from below.
+float r = max(abs(p.x), abs(p.z)) / k.x;
+float2 bars = abs(frac(p.xz / k.x * 5) - .5);
+float slot = 1 - smoothstep(.32, .44, max(bars.x, bars.y));
+float3 roof = float3(.053, .068, .062) * (.55 + .42 * granite(p.xz * 2));
+if (r < 1)
+    return .007 + slot * k.y * float3(.8, .98, 1);
+return roof * (r < 1.17 ? .2 : 1);"
+22 "" 5 0 0 0 0 0 0 0 0 0 0 ""
+26 "" 4 0 0 1 0.654999971 1 1 0 0 0 0 "// @params Key light|Gallery fill|Age|Bounce
+// @help Concrete is shaded in metres. Joints, form ties and water stains stay fixed as the camera rises.
+Item box = buf_solid[id];
+float3 an = abs(n);
+float3 local = p - box.pos;
+float2 st = an.y > .7 ? p.xz : float2(an.x > an.z ? p.z : p.x, p.y);
+float2 uvWall = st + float2(13.45, 7.44) * floor(id / 4);
+float2 span = an.y > .7 ? box.color.xz
+                        : float2(an.x > an.z ? box.color.z : box.color.x, box.color.y);
+bool across = span.x > span.y;
+if (across)
+    uvWall = uvWall.yx;
+// Successive pours vary slightly in cement concentration and aggregate.
+float2 form = uvWall / float2(.89, 2.52);
+float2 sheet = floor(form);
+float2 f = frac(form);
+float board = grainHash(float2(floor(uvWall.x * 7.7), sheet.y));
+float stain = granite(st * float2(1.47, .384) + float(id % 24));
+float streak = granite(uvWall * float2(26, .68));
+float rubble = granite(uvWall * 32.1);
+float2 seam = min(f, 1 - f) * float2(.89, 2.52);
+float gap = min(seam.x, seam.y);
+float pixel = max(.0005, length(fwidth(st)));
+float joint = 1 - smoothstep(.001, .004 + pixel, gap);
+float edgeLight = exp(-116 * gap);
+float wood = 1 - smoothstep(.0, .002 + pixel, abs(frac(uvWall.x * 7.7) - .5) / 7.7);
+float2 offset =
+    (abs(float2(f.x, frac(f.y * 2)) - .5) - float2(.335, .34)) * float2(.89, 1.26);
+float tie = 1 - smoothstep(.011, .016 + pixel, length(offset));
+float pores = smoothstep(.72, .93, valueNoise(st * 202)) * saturate(1 - pixel * 22);
+float mottle = .44 * stain + .38 * streak + .18 * rubble;
+float3 stone =
+    lerp(float3(.252, .269, .256), float3(.587, .594, .54), smoothstep(.24, .79, mottle));
+stone *=
+    .65 + .24 * board + .18 * grainHash(sheet) + .47 * (rubble - .45) + .35 * (streak - .47);
+stone *= 1 + (.165 * edgeLight - .44 * joint - .13 * wood - .74 * tie - .65 * pores) *
+                 saturate(.014 / pixel);
+// Minerals bleed down from each pour. Keep the centre dryer than the joints.
+float waterMark = exp(-8 * f.y) * smoothstep(.3, .75, streak + .22 * rubble);
+float runoff = smoothstep(.57, .84, granite(uvWall *float2(8, .58)) + .12 * board);
+float aggregate = grainHash(floor(uvWall * 280)) - .5;
+stone *= 1 - .43 * waterMark - .32 * runoff + .24 * aggregate * saturate(.014 / pixel);
+float3 delta = box.color - abs(local);
+float bevel = 1 - smoothstep(.016, .052,
+                             max(min(delta.x, delta.y),
+                                 max(min(delta.y, delta.z), min(delta.x, delta.z))));
+stone *= 1 + bevel * (.12 + .32 * rubble);
+stone = lerp(float3(.42, .44, .416), stone, k.z);
+float4 light = lighting(id, p, n, k.y);
+float ao = saturate(light.w);
+float3 indirect = float3(.058, .089, .092) * (.12 + ao * ao) * k.w;
+// A raised ring of dressed stone surrounds the dark ventilation galleries.
+int kind = id % MEMBERS;
+if (kind >= 20 && kind < 24 && (kind + id / MEMBERS) % 4 == 1) {
+    float2 opening = float2(an.z > an.x ? p.x : p.z, p.y - box.pos.y - .14);
+    float radius = length(opening);
+    float rim = smoothstep(1.47, 1.51, radius);
+    float ring = (1 - smoothstep(1.69, 1.73, radius)) * rim;
+    float rib = abs(frac(atan2(opening.y, opening.x) * 4.456) - .5);
+    float3 lining = stone * (.64 + .38 * smoothstep(0, .026, rib));
+    if (radius < 1.46) {
+        // Parallax inside the side duct. A cylinder hit gives the lining and flange depth.
+        float2 dir = -float2(an.z > an.x ? v.x : v.z, v.y);
+        float b = dot(opening, dir), a = max(1e-5, dot(dir, dir));
+        float distanceIn =
+            (-b + sqrt(max(0, b * b - a * (radius * radius - 1.46 * 1.46)))) / a;
+        float z = distanceIn * saturate(dot(v, n));
+        float2 hit = opening + distanceIn * dir;
+        float band = abs(frac(z * 1.55) - .5);
+        float3 liningColor = stone * exp(-2.2 * z) * (.14 + .32 * smoothstep(.04, .08, band));
+        return float3(.002, .003, .006) + liningColor * (.5 + .25 * hit.y);
+    }
+    stone = lerp(stone, lining, ring);
+    stone *= .49 + .51 * rim;
+}
+float3 shaded = stone * (indirect + light.rgb * k.x * (.13 + .87 * ao));
+return shaded;"
+27 "" 5 0 0 0 0 0 0 0 0 0 0 ""
+28 "" 5 0 0 0 0 0 0 0 0 0 0 ""
+29 "" 5 0 0 0 0 0 0 0 0 0 0 ""
+30 "" 8 0 0 0.023 10 0.0189999994 0.959999979 0 0 0 0 "// @params Mist|Bloom|Shaft glow|Exposure
+// @help Integrate mist to the first opaque surface. A lamp behind a girder cannot create a foreground halo.
+float3 ray = rayFor(uv);
+float depth = inputFrame.SampleLevel(linearClamp, uv, 0).w;
+float stop = depth / max(.01, dot(ray, forwardLens.xyz));
+float trans = exp(-stop * k.x);
+float3 light = color * trans + float3(.021, .031, .037) * (1 - trans);
+[unroll] for (int j = 0; j < FLOORS; j++) {
+    float3 v = globe(j) - eyeTime.xyz;
+    float t = dot(ray, v);
+    float distanceToRay = length(v - ray * t);
+    if (t > 0 && t < stop + .34) {
+        light +=
+            glassColor(j) * circuit() * k.y * exp(-distanceToRay * 3.1) / (1 + .01 * t * t);
+    }
+    float3 other = recess(j) - eyeTime.xyz;
+    float u = clamp(dot(other, ray), 0, stop);
+    float d = length(other - ray * u);
+    light += k.z * float3(.54, .69, .66) * exp(-d * 1.1);
+}
+return light * k.w;"
+34 "" 5 0 0 0 0 0 0 0 0 0 0 ""
+36 "" 1 4 0 0 0 0 0 0 0 0 0 "// @flat
+// @help Fold a small steel bracket above every globe.
+float a = uv.x * 2 * PI + .25 * PI;
+float r = 1.414214 * saturate(min(uv.y, 1 - uv.y) * 4);
+float3 bracket = float3(.148 * r * cos(a), .105 * (uv.y - .5), .44 + .56 * r * sin(a));
+return quarterTurn(bracket, (id * 3 + 1) % 4);"
+44 "" 2 8 0 0 0 0 0 0 0 0 0 "// @help Hold the fixture clear of the main beam.
+item.pos = globe(id) + float3(0, .421, 0);
+item.color = float3(.012, .017, .02);"
+52 "" 5 0 0 0 0 0 0 0 0 0 0 ""
+256 "" 9 0 0 2 4.0999999 0.419999987 -5.21999979 1.46000004 -0.25 5.5 2.4000001 0 ""
+257 "" 9 9500 0 2 2.83999991 1.05999994 -6.8499999 1.38999999 -1.46000004 9.10000038 1.61000001 0 ""
+258 "" 9 18000 0 2 3.45000005 1.88999999 -5.25 1.51999998 -3.5999999 11.8599997 -2.44000006 0 ""
+259 "" 9 27999 0 2 1.28999996 3.20000005 -7.19999981 1.52999997 -1.51999998 18.6000004 -1.61000001 0 ""
+-1
+0.639999986 5.7329998 0.486000001 1 0.698000014 1.32500005 1.16199994 0.980000019 4 4 0.112000003 2 2 1.14999998 0.180000007 1 0.860000014 -0.0149999997 0.497999996 0.0120000001 0 0.670000017 0 0.5 50 3 1 4 
+0
+DOF 2
+STAGE 0 "Shaft plan"
+STAGE 1 "Bake skylight"
+STAGE 2 "Ray queries"
+STAGE 3 "Service risers"
+STAGE 4 "Frosted glass"
+STAGE 5 "Roof slab"
+STAGE 6 "Suspended dust"
+STAGE 8 "Cast 256 members"
+STAGE 9 "Light atlas"
+STAGE 10 "Chamfered forms"
+STAGE 11 "Pipe placement"
+STAGE 12 "Practical lamps"
+STAGE 13 "Ceiling height"
+STAGE 14 "Convection"
+STAGE 16 "Solid list"
+STAGE 18 "Erect frame"
+STAGE 19 "Wet enamel"
+STAGE 20 "Opal diffusion"
+STAGE 21 "Roof grate"
+STAGE 22 "Draw motes"
+STAGE 26 "Board cast concrete"
+STAGE 27 "Draw iron"
+STAGE 28 "Draw globes"
+STAGE 29 "Seal atrium"
+STAGE 30 "Dust and diffusion"
+STAGE 34 "Draw concrete"
+STAGE 36 "Lamp saddles"
+STAGE 44 "Wall shoes"
+STAGE 52 "Draw brackets"
+STAGE 256 "Intake"
+STAGE 257 "Overhead"
+STAGE 258 "Landings"
+STAGE 259 "Skylight"

@@ -1,0 +1,142 @@
+STRATA11 22000 0
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 "" 1 3 0 0 0 0 0 0 0 0 0 "return float3(uv.x*2-1,0,uv.y*2-1);"
+1 "" 1 3 0 0 0 0 0 0 0 0 0 "float2 q=uv*2-1; return rightAspect.xyz*q.x+upFocus.xyz*q.y;"
+2 "" 12 0 0 0 0 0 0 0 0 0 0 "// Integer avalanche hash: independent spatial offsets per sprite.
+uint stHash(uint x) {
+    x ^= x >> 16u; x *= 0x7feb352du;
+    x ^= x >> 15u; x *= 0x846ca68bu;
+    return x ^ (x >> 16u);
+}
+float stRand(uint x) { return float(stHash(x) & 65535u) / 65536.0; }
+float2 stPixel(float3 world) {
+    float3 d = world - eyeTime.xyz;
+    float z = max(.001, dot(d, forwardLens.xyz));
+    float2 ndc = float2(dot(d,rightAspect.xyz)/rightAspect.w,
+                        dot(d,upFocus.xyz)) * forwardLens.w / z;
+    ndc += sampleInfo.yz;
+    return (ndc * float2(.5,-.5)+.5)*float2(1280,720);
+}"
+8 "" 2 1 0 0 0 0 0 0 0 0 0 "item.pos=float3(0,-1.2,0); item.size=9; item.color=1; item.angle=0;"
+9 "" 2 64 0 3.1 0.64 0.19 1 0 0 0 0 "// @params Spread|Size|Motion|Height
+float a=2*PI*stRand(id*5u+1u);
+float r=sqrt(stRand(id*5u+2u))*k.x;
+float dy=stRand(id*5u+3u);
+item.pos=float3(cos(a)*r,-.15+1.65*dy*k.w,sin(a)*r);
+item.pos += k.z*float3(sin(time*.65+id),.4*sin(time*.8+id*1.7),cos(time*.65+id));
+item.size=k.y*lerp(.65,1.25,stRand(id*5u+4u));
+item.angle=0;
+float hue=stRand(id*5u+5u);
+item.color=lerp(float3(.14,.72,1.1),float3(1.15,.42,.12),hue);"
+10 "blue" 19 32 0 0 0 0 0 0 0 0 0 "// Toroidal void-and-cluster blue noise, 32x32, packed 8-bit ranks.
+static const uint ranks[256] = {
+    0xD9BE05FEu, 0x863FAD24u, 0xBA9B11A8u, 0xC3E44BD2u, 0x46B676A3u, 0x52A27490u, 0x2BB703C5u, 0xD3430966u,
+    0x7F42A359u, 0xC655E46Eu, 0x7446CF67u, 0x1F70B003u, 0x1AFA2C5Bu, 0x16D02FE8u, 0x4FDA6D81u, 0x7CB3EB96u,
+    0x30E915C4u, 0x199E06B5u, 0x8426FF36u, 0xF59139EFu, 0xAC5284D5u, 0x955EBC6Du, 0x138D34E5u, 0x351E71C8u,
+    0xCC8669F4u, 0xDC81F94Du, 0xD55A91B2u, 0x451264A6u, 0x9ACC07B3u, 0x23F60A3Fu, 0xAFFC48AAu, 0x8CDE5730u,
+    0x0EAB254Eu, 0x44226492u, 0x18C00D6Cu, 0xA0C9E02Eu, 0x20F03874u, 0x7750D87Cu, 0x7F6318C2u, 0xB801A1EDu,
+    0xED5CD69Au, 0x9CC1D739u, 0x49F07FE5u, 0x28537894u, 0x578E65E6u, 0x3790AEC6u, 0x0CD299E1u, 0x3B78CE44u,
+    0x1FBC7B0Fu, 0x590979A2u, 0x69AB3C29u, 0x8908F9B7u, 0xDEA817BBu, 0x13F12C00u, 0xB52C4D6Bu, 0xE765218Du,
+    0x6F45FB2Bu, 0xF6B349E1u, 0xDD018CD2u, 0xDAA63A1Du, 0x4A32F647u, 0xA55B8570u, 0xD97AF9BEu, 0xC4AAF75Bu,
+    0x038FA658u, 0x13832FC7u, 0x50C762A5u, 0x6D58C182u, 0x9BCF7D11u, 0x43CDB2E9u, 0x3B1D9405u, 0x874A079Cu,
+    0xF138D417u, 0x6BE49960u, 0x31FD1C43u, 0xCB2AEB9Cu, 0x6221B593u, 0xD8223A0Fu, 0xE6CB6080u, 0xE334BF71u,
+    0x1D76B867u, 0xB6244FAFu, 0xB97794D0u, 0xFA7B0665u, 0xC5EF553Eu, 0x9D73FF8Au, 0x52AC2FEDu, 0xA07EF218u,
+    0x86E84E0Bu, 0x7EF810D8u, 0x1553E836u, 0x1EB047E3u, 0x2E750C9Du, 0x155CB84Du, 0x870AC149u, 0xCE235DA4u,
+    0x3C9C2AFEu, 0x5990CA6Bu, 0x9F27AD08u, 0x5CDB8ECCu, 0x95AEDDBFu, 0xE7A706E0u, 0x36FB6F91u, 0x8B41B7DBu,
+    0x04C558A9u, 0xBE4028A9u, 0x7BF368DCu, 0x2D6E0D38u, 0x1C664283u, 0x2C833DC9u, 0x4DCF1DBAu, 0x6AE70177u,
+    0xF574DD16u, 0x9E75E35Cu, 0xC543891Fu, 0xC9A8FC59u, 0x7FF301EAu, 0xD86DF856u, 0xAE8A6044u, 0x36C39827u,
+    0x22468CB4u, 0xFD0BC197u, 0xAA02D551u, 0x14418821u, 0xC0329255u, 0x09B1249Bu, 0xE00FEC9Fu, 0x8051F866u,
+    0xB9D330F3u, 0x6C39844Cu, 0xEE9831B2u, 0xA0DDBD6Fu, 0x46D7B676u, 0xC85FE20Eu, 0x3BC22E7Cu, 0x0FD11B81u,
+    0x7D09A15Au, 0x14CBF11Au, 0xD15F7DE6u, 0x26613511u, 0xA5601AF7u, 0x4C358D71u, 0xA45A93FEu, 0x709D47BBu,
+    0xEA6CD93Du, 0x41A05FABu, 0x4925C394u, 0xCD95E885u, 0x25E78A48u, 0x14AAEECCu, 0x04E9206Cu, 0xC0EE29DAu,
+    0x54BD238Au, 0x7821DA32u, 0xA1F20A57u, 0xB10354BBu, 0x3CAE0C69u, 0xDE7E0453u, 0x734ACFB2u, 0x077D5D8Eu,
+    0x9842FFA3u, 0xFBBD8900u, 0x713ED6A8u, 0x3C79FF18u, 0xF97BC3E3u, 0x4261BF9Eu, 0xFA9F3387u, 0xDF33B415u,
+    0xD4801266u, 0x114F6FECu, 0xCA8B6734u, 0x1FD7A72Du, 0x19582D92u, 0x1CF32B8Bu, 0xBC620CC6u, 0x4BC89640u,
+    0x612BCBAFu, 0x97C93DA4u, 0xEB06B1DFu, 0x6588415Du, 0x73D9A2F0u, 0x93A74BCEu, 0x26D678E4u, 0x1BF56EE1u,
+    0xBB4EEA8Du, 0x56F02513u, 0xBA4B801Eu, 0xB80DCE97u, 0xB53F1050u, 0x356AEB0Au, 0x8545B054u, 0x792A5705u,
+    0xF673053Eu, 0x8E72AD86u, 0x7029F4C4u, 0x3076F81Au, 0x63FC7CD1u, 0x00B98227u, 0xF29919FDu, 0xBE9ECDADu,
+    0x319AD15Eu, 0x04E540D4u, 0xDCA76337u, 0xE2AF563Au, 0x97AC1C8Fu, 0x90D248DFu, 0x315DC072u, 0xE0124875u,
+    0x5BB42092u, 0x4FBF680Bu, 0x840ED096u, 0x450293C2u, 0x3752C764u, 0x2D5E12C2u, 0x14E93FDBu, 0x33EF88D4u,
+    0xE144FA7Au, 0xA92382A2u, 0xF14777FDu, 0xA3EC6A24u, 0x8B07F427u, 0x9DB0F769u, 0x68A4821Eu, 0xB16226B6u,
+    0xC6890E51u, 0x5ED6EE17u, 0x5AA12F16u, 0x8337D5B3u, 0xE6B472D3u, 0xED3A791Bu, 0x4E08BC54u, 0xDB0299FBu,
+    0x2A68ACC8u, 0x8F394C75u, 0x08C7E5B7u, 0xBD51197Au, 0xA5324C16u, 0x0BD39656u, 0x8FE2CD6Eu, 0x3E72C434u,
+    0xF238E21Bu, 0x00CA9ABAu, 0x913B6A7Eu, 0x67FCA6DFu, 0xCA81EF98u, 0x874AB928u, 0x7A4022A9u, 0x9FEC5517u,
+    0x8C53956Bu, 0x29F76310u, 0x20F450DCu, 0x0D882E61u, 0x6402D73Du, 0x33FE10DEu, 0xF59B5FEAu, 0x2885ABD0u
+};
+uint2 ij = min(uint2(uv * 32), uint2(31,31));
+uint index = ij.x + ij.y * 32u;
+uint val = (ranks[index >> 2u] >> ((index & 3u) * 8u)) & 255u;
+return (float(val) + .5) / 256.0;"
+16 "" 4 0 0 1.5 0.075 0.42 0 0 0 0 0 "// @params Tiles|Dark|Light
+float2 g=floor(p.xz*k.x);
+float check=frac((g.x+g.y)*.5)*2;
+return lerp(k.y,k.z,check);"
+17 "" 4 0 0 3.4 0.88 1 0 0 0 0 0 "// @params Sharpness|Opacity|BlueNoise|Core
+// Coverage only: no alpha blending. Core=0 preserves the Gaussian.
+float2 q = uv*2-1;
+float r2 = dot(q,q);
+float a = saturate(k.y * exp2(-max(.1,k.x)*r2*1.442695));
+// Soft taper to zero before the square boundary.
+a *= 1-smoothstep(.72,1.0,r2);
+if(k.w > 0) a = lerp(a,1,smoothstep(1-k.w,1,a));
+clip(a-0.0001);
+uint h = stHash(id+101u);
+float2 pix = floor(stPixel(p));
+uint2 offset = uint2(h & 31u,(h >> 5u)&31u);
+uint2 tile = (uint2(max(pix,0))+offset)&31u;
+float bn = tex_blue.Load(int3(tile,0)).r;
+float ign = frac(52.9829189*frac(dot(pix+float2(offset),float2(.06711056,.00583715))));
+float threshold = lerp(ign,bn,saturate(k.z));
+// Existing STRATA subpixel jitter identifies the current sample.
+float ns = clamp(floor(postSettings[6].y+.5),1,8);
+float s = clamp(floor((sampleInfo.y*1280+1)*.5*ns),0,ns-1);
+// Cyclic stratification; per-sprite phase and direction decorrelate overlaps.
+float phase = floor(stRand(id+991u)*ns);
+float direction = (h & 1024u) ? -1.0 : 1.0;
+threshold = frac(threshold+(phase+direction*s)/ns);
+clip(a-threshold);
+return color;"
+18 "" 6 0 0 0 0 0 0 0 0 0 0 "return float3(0,0,0);"
+24 "" 5 0 0 0 0 0 0 0 0 0 0 ""
+25 "" 5 0 0 0 0 0 0 0 0 0 0 ""
+256 "" 9 0 0 2 7.8 -0.25 3 1.75 0 0.0 0 0 ""
+257 "" 9 10000 0 2 7.8 0.24 2.7 1.75 0 0 0 0 ""
+258 "" 9 19000 0 2 7.8 0.64 3 1.75 0 0 0 0 ""
+-1
+0 0 1 1 0 0.92 0.55 0.71 0 0 0 0 0 1 0.18 1 1 0 0 0 0 0 0 0.5 0 4 0 0
+0

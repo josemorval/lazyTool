@@ -1,0 +1,119 @@
+STRATA11 12000 0
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 "" 6 0 0 0 0 0 0 0 0 0 0 "// @help A moving light source with enough range to feed two independent blooms.
+float2 q = (uv - .5) * float2(1.78, 1);
+float a = atan2(q.y, q.x);
+float r = length(q);
+float wave = .23 + .036 * sin(6 * a + time * 2) + .02 * sin(11 * a - time);
+float bands = pow(.5 + .5 * cos((r - wave) * 230), 14);
+float3 tint = lerp(float3(1, .17, .025), float3(.025, .25, 1), .5 + .5 * sin(a + time));
+return tint * (bands * exp(-16 * abs(r - wave)) * 4 + 18 * exp(-900 * abs(r - wave)));"
+2 "" 38 0 0 2 6 0.22 0.85 0 0 0 0 ""
+10 "" 36 0 0 0 0 0 0 0 0 0 0 ""
+18 "light" 23 0 0 0.9 0.7 0.5 0.9 0 0 0 0 ""
+26 "light" 23 0 0 0.6 2 0.25 0.12 0 0 0 0 ""
+34 "" 31 0 0 1 1 0.18 1 0 0 0 0 ""
+42 "" 37 0 0 0 0 0 0 0 0 0 0 ""
+5 "light" 22 29 0 0 0 0 0 0 0 0 0 ""
+13 "" 8 -2 0 0 0 0 0 0 0 0 0 "// Extract shared by both calls. Edit here and press Ctrl+Enter.
+float4 bloomPS(Screen s):SV_Target {
+    float3 total=0;
+    [unroll] for(int i=0;i<4;i++) {
+        float2 delta=float2(i&1,i>>1)-.5;
+        float3 v=scene.SampleLevel(linearClamp,s.uv+delta*postParams.xy,0).rgb;
+        float y=max(max(v.r,v.b),v.g),k=max(.001,scatterFx.z);
+        float soft=clamp(y-scatterFx.y+k,0,2*k);
+        float energy=max(y-scatterFx.y,soft*soft/(4*k));
+        total+=v*(energy/max(y,.00001));
+    }
+    return float4(total*.25*float3(.025,.68,2.4),1);
+}
+"
+21 "" 8 -3 0 0 0 0 0 0 0 0 0 "// Reduce shared by both calls. Edit here and press Ctrl+Enter.
+float3 tent(Texture2D tex,float2 uv,float2 d) {
+    float3 c=0;
+    [unroll] for(int y=-1;y<=1;y++) [unroll] for(int x=-1;x<=1;x++)
+        c+=tex.SampleLevel(linearClamp,uv+d*float2(x,y),0).rgb*((2-abs(x))*(2-abs(y)));
+    return c/16;
+}
+float4 reducePS(Screen s):SV_Target {
+    return float4(tent(scene,s.uv,postParams.xy),1);
+}
+"
+29 "" 8 -4 0 0 0 0 0 0 0 0 0 "// Expand shared by both calls. Edit here and press Ctrl+Enter.
+float4 expandPS(Screen s):SV_Target {
+    float3 local=tent(scene,s.uv,postParams.xy*.59);
+    float3 diffuse=tent(glow,s.uv,postParams.xy);
+    return float4(lerp(local,diffuse,saturate(scatterFx.w)),1);
+}
+
+"
+37 "" 8 -1 0 0 0 0 0 0 0 0 0 "// Composite shared by both calls. Edit here and press Ctrl+Enter.
+float4 finishPS(Screen s):SV_Target {
+    float2 q=s.uv-.5;
+    int stage=(int)postParams.w;
+    float2 d=postParams.xy;
+    float4 center=scene.Load(int3(s.clip.xy,0));
+    float3 color=center.rgb;
+    int diagnostic=(int)grading.w;
+    if(stage==PostBloom) {
+        float3 bloom=glow.SampleLevel(linearClamp,s.uv,0).rgb;
+        color+=effects.y*scatterFx.x*bloom;
+        if(diagnostic==2) color=bloom;
+        if(diagnostic==7) color=bright.SampleLevel(linearClamp,s.uv,0).rgb;
+    }
+    return float4(color,center.a);
+}
+"
+-1
+0 0 1 1 .37 .83 .52 .72 0 0 0 .28 0 1 .18 1 1 0 .21 .008 .13 0 0 .5 0 1 0 0
+0
+STAGE 0 "Luminous tide"
+STAGE 2 "Light study"
+STAGE 10 "Resolved input"
+STAGE 18 "Wide glow"
+STAGE 26 "Hot core"
+STAGE 34 "ACES"
+STAGE 42 "Final"
+POSTSTACK
+
+STAGE 5 "Shared light"
+STAGE 13 "Extract"
+STAGE 21 "Reduce"
+STAGE 29 "Expand"
+STAGE 37 "Composite"

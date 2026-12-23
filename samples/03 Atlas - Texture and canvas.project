@@ -1,0 +1,62 @@
+STRATA11 12000 0
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 "" 7 512 0 10 0.7 0 0 0 0 0 0 "// @params Scale|Drift
+// @help Store one scalar as a grayscale texture. Select this node to inspect it before lighting.
+float2 p = (uv - .5) * k.x;
+float h =
+    sin(p.x + sin(2 * p.y + time * k.y)) + sin(p.y * 1.7) + .4 * cos(2.6 * length(p) - time);
+return .5 + .19 * h;"
+1 "paper" 19 1024 0 0.29 0 0 0 0 0 0 0 "// @params Grain
+// @help Canvas publishes a named image. Its resolution can differ from the height map.
+return 1 - k.x * hash(dot(floor(uv * 1024), float2(1, 1024)));"
+2 "" 6 0 0 14 0.044 0 0 0 0 0 0 "// @params Levels|Ink
+// @help Quantize the shared image into terraces and modulate the result by tex_paper.
+float2 st = (uv - .5) * float2(1, .5625) + .5;
+float h = image.SampleLevel(linearClamp, st, 0).x * k.x;
+float grain = tex_paper.SampleLevel(linearClamp, uv, 0).x;
+float3 pigment =
+    lerp(float3(.007, .036, .055), float3(.09, .55, .44), saturate(floor(h) / k.x));
+pigment = lerp(pigment, float3(1, .48, .13), smoothstep(.62, .95, h / k.x));
+float edge = smoothstep(.5 - k.y - fwidth(h), .5 - k.y, abs(frac(h) - .5));
+return lerp(pigment, float3(1, .86, .54), edge * .78) * grain;"
+-1
+0 0 1 1 .37 .83 .52 .72 0 0 0 .28 0 1 .18 1 1 0 .21 .008 .13 0 0 .5 0 1 0 0
+0
+STAGE 0 "Height map"
+STAGE 1 "Paper grain"
+STAGE 2 "Map palette"

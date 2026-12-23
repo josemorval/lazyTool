@@ -1,0 +1,125 @@
+STRATA11 22000 0
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 "" 12 0 0 0 0 0 0 0 0 0 0 "// Shared by the simulation and the edge generator.
+float3 rnSeed(uint i) {
+    float a=2*PI*hash(i*3.1+1);
+    float z=2*hash(i*5.3+2)-1;
+    float r=1.9*pow(hash(i*7.1+3),1.0/3.0);
+    return r*float3(cos(a)*sqrt(saturate(1-z*z)),z,sin(a)*sqrt(saturate(1-z*z)));
+}
+float rnWeight(float d,float radius) {
+    return 1-smoothstep(.75,1,d/max(radius,.001));
+}"
+1 "" 16 2016 0 0 0 0 0 0 0 0 0 "// @help One candidate per unordered pair. Count = N*(N-1)/2. The color field stores the second endpoint, not RGB.
+uint b=(uint)floor((1+sqrt(1+8.0*id))*.5);
+// Correct possible float rounding at triangular boundaries.
+if(b*(b-1)/2>id) --b;
+if(b*(b+1)/2<=id) ++b;
+uint a=id-b*(b-1)/2;
+Item edge;
+edge.pos=0; edge.color=0; edge.size=0; edge.angle=0;
+uint capacity,stride;
+buf_pts.GetDimensions(capacity,stride);
+if(b<capacity && a<b) {
+    float3 p0=buf_pts[a].pos;
+    float3 p1=buf_pts[b].pos;
+    float d=length(p1-p0);
+    edge.pos=p0;
+    edge.color=p1;
+    edge.size=d>.0001?rnWeight(d,args[8].x):0;
+}
+result[id]=edge;"
+2 "" 6 0 0 0 0 0 0 0 0 0 0 "return float3(0,0,0);"
+8 "" 17 64 0 1.1 0.62 0.45 5 0 0 0 0 "// @params Neighbor radius|Rest distance|Spring|Repulsion
+// @help All neighbors inside the radius interact; the edge pass shares this radius.
+float3 seed=rnSeed(id);
+if(reset) {
+    item.pos=seed;
+} else {
+    float radius=max(.001,k.x);
+    float rest=max(.01,k.y);
+    float3 force=0;
+    float weights=0;
+    [loop] for(uint j=0;j<count;++j) {
+        if(j==id) continue;
+        float3 delta=source[j].pos-item.pos;
+        float d2=dot(delta,delta);
+        if(d2>=radius*radius) continue;
+        float d=sqrt(max(d2,1e-8));
+        float w=rnWeight(d,radius);
+        float f=max(0,k.z)*max(d-rest,0)-max(0,k.w)*max(rest-d,0)*rest/max(d,.12);
+        force+=w*f*delta/d;
+        weights+=w;
+    }
+    force/=max(1,sqrt(weights));
+    // Weak anchor and slow drift keep the cloud open and alive.
+    force+=.65*(seed-item.pos)+.12*sin(time*float3(.6,.47,.38)+seed*3);
+    force*=min(1.0,2.0/max(length(force),.0001));
+    item.pos+=min(dt,.05)*force;
+}
+item.size=.068*(.8+.4*hash(id+11));
+item.color=lerp(float3(.22,.6,1),float3(.8,.95,1),hash(id+37));
+item.angle=0;"
+9 "" 13 4 0 1.0 0.38 0 0 0 0 0 0 "// @params Width (px)|Brightness
+// @help Only nonzero coverage edges are rendered. Each is drawn once.
+width=max(.01,k.x*sqrt(item.size));
+light=float3(.27,.65,1.0)*max(0,k.y)*item.size;
+return lerp(item.pos,item.color,u);"
+10 "" 25 20 0 -35 34 2.3 0 0.85 0.93 1 1.35 ""
+16 "pts" 14 0 0 0 0 0 0 0 0 0 0 ""
+18 "" 25 20 0 128 18 0.95 0 0.45 0.55 0.95 0 ""
+24 "" 1 8 0 0 0 0 0 0 0 0 0 "return sphere(uv);"
+32 "" 4 0 0 1.1 0 0 0 0 0 0 0 "// @params Brightness
+float rim=pow(1-saturate(dot(n,v)),2);
+return k.x*color*(.55+.45*rim);"
+40 "" 5 0 0 0 0 0 0 0 0 0 0 ""
+256 "" 9 0 0 2 6.8 -0.22 0.45 2 0 0 0 0 ""
+257 "" 9 12000 0 2 6.8 0.42 0.65 2 0 0 0 0 ""
+258 "" 9 21000 0 2 6.6 1 0.38 2 0 0 0 0 ""
+-1
+0 0 1 1 0 1 0.55 0.7 0 0 0 0 0 1 0.22 1 1 0 0 0 0 0 0 0.5 0 2 0 0
+0
+STAGE 0 "Neighborhood helpers"
+STAGE 8 "Relax points"
+STAGE 16 "Publish points"
+STAGE 24 "Point spheres"
+STAGE 32 "Point material"
+STAGE 40 "Draw points"
+STAGE 1 "Build unique radius edges"
+STAGE 9 "Draw connections"
+STAGE 2 "Black background"

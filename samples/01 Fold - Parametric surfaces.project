@@ -1,0 +1,77 @@
+STRATA11 12000 0
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 "" 1 200 0 38 0.085 3 0.54 0 0 0 0 "// @params Folds|Depth|Twist|Tube
+// @help Sweep a rippled circular profile along a bent ring. Try Depth at zero, then press F3.
+float a = uv.x * 2 * PI;
+float b = uv.y * 2 * PI;
+float fold = sin(k.x * a + k.z * b + time * 1.6);
+float r = k.w + k.y * fold;
+float3 p = float3(1.48 + r * cos(b), r *sin(b), 0);
+p.xy = turn(p.xy - float2(1.48, 0), .7 * sin(3 * a + time)) +
+       float2(1.48, .5 * sin(3 * a + time));
+p.xz = turn(p.xz, a);
+p.xy = turn(p.xy, .42);
+return p;"
+8 "" 2 1 0 1 0 0 0 0 0 0 0 "// @help Change Scale to resize the mesh without changing its tessellation.
+// @params Scale
+item.size = k.x;
+item.color = 1;
+item.pos = 0;
+item.angle = 0;"
+16 "" 4 0 0 5 60 0 0 0 0 0 0 "// @params Bands|Polish
+// @help The seam wraps at u=1. Paint thin metal bands by measuring distance to a wave crest.
+float wave = cos(2 * PI * (uv.y * k.x + uv.x * 3));
+float3 dye = lerp(float3(.025, .25, .31), float3(1, .37, .09), smoothstep(.64, .8, wave));
+float3 L = normalize(float3(-.5, 1, -.35));
+float gloss = pow(saturate(dot(n, normalize(v + L))), k.y);
+return dye * (.08 + 1.4 * saturate(dot(n, L))) + gloss +
+       float3(.2, .52, .7) * pow(1 - saturate(dot(n, v)), 3);"
+24 "" 5 0 0 0 0 0 0 0 0 0 0 ""
+7 "" 6 0 0 0 0 0 0 0 0 0 0 "// @help Mix a dark horizon and a cool halo in normalized screen space.
+float2 q = uv - float2(.48, .43);
+return float3(.003, .005, .014) + float3(.024, .045, .086) * exp(-9 * dot(q, q));"
+256 "" 9 0 0 2 5 0.25 2.7 2.05 0 0 0 0 ""
+-1
+0 0 1 1 .37 .83 .52 .72 0 0 0 .28 0 1 .18 1 1 0 .21 .008 .13 0 0 .5 0 1 0 0
+0
+STAGE 0 "Pleated shell"
+STAGE 8 "One copy"
+STAGE 16 "Copper and teal"
+STAGE 24 "Draw copies"
+STAGE 7 "Midnight"
+STAGE 256 "View"

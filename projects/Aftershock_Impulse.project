@@ -1,0 +1,429 @@
+STRATA11 10000 0
+1 0 1 0.5 1
+1 0 1 0.5 1
+1 0 0.579999983 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+4 1 0.400000006 0.5 1
+5 0 1 0.5 1
+5 1 1 0.5 1
+5 2 1 0.5 1
+1 0 0.579999983 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 3 1 0.5 1
+5 4 1 0.5 1
+5 5 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+4 1 0.550000012 0.5 1
+3 0 0.280000001 0.104999997 1
+5 6 1 0.5 1
+5 7 1 0.5 1
+5 8 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 9 1 0.5 1
+5 10 1 0.5 1
+0 0 1 0.5 1
+0 "" 12 0 0 1 0 0 0 0 0 0 0 "float vn(float2 a){
+ float2 b=floor(a),f=frac(a); f=f*f*(3-2*f);
+ float h=b.x+b.y*173;
+ return lerp(lerp(hash(h),hash(h+1),f.x),lerp(hash(h+173),hash(h+174),f.x),f.y);
+}
+float mist(float2 a){return .54*vn(a)+.28*vn(a*2.15+24)+.13*vn(a*4.73)+.05*vn(a*11);}
+float pulse(float x){return exp(-x*x);}
+float2 pathEnd(){return float2(-5.3,-10);}
+float2 channel(float2 p){float2 d=normalize(pathEnd());return float2(dot(p,d),dot(p,float2(-d.y,d.x)));}
+float coreY(){return .46+3.09*smoothstep(-.1,3.98,time)*(1-smoothstep(4.54,4.84,time));}
+float3 violet(){return float3(.36,.052,1);}
+float3 pink(){return float3(1,.095,.64);}
+float3 goldFX(){return float3(1,.423,.064);}
+float2 ground(int j){
+ if(j==0)return float2(-2.61,-1);
+ if(j==1)return float2(0,-2.37);
+ if(j==2)return float2(-1.31,1.9);
+ if(j==3)return float2(3.04,-.85);
+ return float2(1.34,1.84);
+}
+float liftAt(int j){return j==0?3.62:j==1?3.78:j==2?3.98:j==3?4.21:4.48;}
+float breakAt(int j){return j==0?.58:j==1?1.09:j==2?1.48:j==3?1.8:2.13;}
+float landAt(int j){return 4.835+.178*j;}
+float2 strike(int j){return pathEnd()*(.049+.203*j);}
+float2 projectFX(float3 pt){
+ float3 v=pt-eyeTime.xyz;
+ return .5*forwardLens.w*float2(dot(v,rightAspect.xyz),-dot(v,upFocus.xyz))/max(.05,dot(v,forwardLens.xyz));
+}
+float2 groundUV(float2 pt){return projectFX(float3(pt.x,0,pt.y));}
+float pop(float dt,float rate){return smoothstep(-.021,.009,dt)*exp(-max(dt,0)*rate);}
+float wobble(float t){return sin(24*t)*.46+sin(43*t)*.34+sin(71*t)*.2;}"
+1 "" 6 0 0 3.75 1 1 1 0 0 0 0 "// @params Flow|Radiance|Ripple|Debris
+float2 q=(uv-.5)*float2(rightAspect.w,-1);
+float3 ray=forwardLens.xyz+2*(rightAspect.xyz*q.x+upFocus.xyz*q.y)/forwardLens.w;
+float h=abs(ray.y),t=time;
+float3 sky=float3(.16,.18,.52)*(.012+exp(-h*12)+2.4*exp(-h*165));
+float2 x=eyeTime.xz+ray.xz*eyeTime.y/max(.001,-ray.y);
+float2 cell=turn(x,t<4.69?.54:.17)*.535;
+float tile=frac(dot(floor(cell),.5))*2;
+float grain=mist(x*4);
+float3 c=float3(.024,.022,.080)*(.43+tile*.92)*(.36+grain);
+float2 a=channel(x);
+float r=length(x);
+float2 d=x/max(.01,r);
+float f=mist(x*2.7+.3);
+float ignite=1-smoothstep(4.64,5.1,t);
+float charge=.29+.88*pulse((t-.53)*3.1)+.52*pulse((t-1.95)*4.3);
+float phase=r-t*k.x;
+float2 curl=d*(5+.42*sin(phase*3.1))+.64*sin(d.yx*6+t*3);
+float rip=mist(curl+phase*.91);
+float jets=vn(d*19+float2(phase*1.6,t*.72));
+float ribbon=sin(phase*4.7+6*rip+jets*2);
+float fan=pow(saturate(.6*rip+.49*jets+.2*ribbon),4);
+float disc=pulse(r*.34)*ignite;
+float inter=mist(d*float2(12,9)+phase*.7+float2(0,2*rip));
+float arc=pulse((inter-.49)*31)*smoothstep(.26,.64,rip);
+float hot=disc*(.044+fan*8+2.8*pulse(r*1.21)+arc*.86);
+c+=k.y*charge*hot*lerp(float3(.14,.07,1),float3(1,.21,1),smoothstep(.42,.93,rip));
+c+=float3(.28,.11,1)*disc*k.z*pow(saturate(ribbon),6)*jets*.72;
+c*=1-.43*smoothstep(.86,2.53,t)*ignite*pulse((r-3.1)*.88);
+float lane=pulse(a.y*.87)*smoothstep(-2,0,a.x)*(1-smoothstep(9.6,11.3,a.x))*smoothstep(-.16,.085,t-4.77-a.x*.078);
+float fracture=pulse((f-.52)*37)+.19*pow(saturate(f*1.51),5);
+c+=float3(.79,.12,1)*lane*(.17+fracture*5.2)*(1-smoothstep(9.5,10.25,t));
+[unroll]for(int j=0;j<5;j++){
+ float b=t-breakAt(j),u=t-liftAt(j),s=t-landAt(j);
+ float rad=length(x-ground(j));
+ c+=violet()*pop(b,6)*pulse(rad*.88)*(4+jets*8);
+ c+=goldFX()*pop(u,12)*pulse(rad*1.54)*4;
+ float dist=length(x-strike(j));
+ c+=k.w*pop(s,8)*(pink()*(5+12*f)*pulse(dist*.62)+float3(1,.25,.76)*pulse((dist-17*s-.32+f*.23)*9)*5*(1-smoothstep(.115,.194,s)));
+}
+c+=float3(.49,.043,.01)*pulse(length(x-pathEnd())*1.63);
+return lerp(sky,c,smoothstep(.005,.174,-ray.y));"
+2 "" 1 44 0 1 0 0 0 0 0 0 0 "return sphere(uv);"
+10 "" 2 2 0 1 0 0 0 0 0 0 0 "item.pos=id==0?float3(0,coreY(),0):float3(-5.3,.54,-10);
+item.size=id==0?.45:.51;
+item.color=id==0?violet():float3(1,.097,.012);"
+18 "" 4 0 0 1 0 0 0 0 0 0 0 "float d=saturate(dot(n,v));
+return color*(.009+.036*vn(uv*16)+.09*(1-d)+18*exp(-d*9));"
+26 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+3 "" 1 12 0 1 0 0 0 0 0 0 0 "// @flat
+float3 s=sphere(uv);
+float i=id;
+if(id<5 || id>=1050){
+ float h=s.y;
+ float ridge=.94+.15*cos(h*10.4+.55)+.05*sin(17*h+4*s.x)+.055*cos(7*s.z+12*s.x+i);
+ s.xz*=ridge*(1-.24*h)*(1-.18*smoothstep(.15,.55,h)+.10*cos(h*7+i));
+ s.x+=.077*sin(5*h+i);
+ s.y*=1.82+.14*sin(i*2.7);
+ s.xz=turn(s.xz,1.3*h);
+ return s;
+}
+s*=.76+.4*hash(floor(s.x*3+.5)+floor(s.y*3+.5)*21+floor(s.z*3+.5)*471+id*13);
+s.y*=.61+hash(id+141);
+if(id<110)s.y*=1.38;
+if(id>=470 && id<730){s.y*=1.6;s.xy=turn(s.xy,(hash(i)-.5)*1.43);}
+else s.xy=turn(s.xy,i+min(time,8)*(.44+hash(i)));
+return s;"
+11 "" 2 1090 0 23 1.24 1.05 4.35 0 0 0 0 "// @params Ejection|Drift|Scatter|Gravity
+float i=id+1,b=hash(i),c=hash(i+233),d=hash(i+71),e=hash(i+9);
+float2 dir=float2(sin(i*2.4),cos(i*2.4));
+float2 x=dir*(1+3.6*b);
+float size=.09+.39*c*c;
+float y=0,t=time;
+int j=id%5;
+float w=t-breakAt(j),u=t-liftAt(j);
+float angle=i+min(t,7)*c;
+if(id<110){
+ float mainRock=id<5?1:0;
+ float level=lerp((b-.5)*2.22,0,mainRock);
+ float form=smoothstep(.02,1.03,w)*smoothstep(1.2,2.5,t);
+ float pull=smoothstep(.25,2.45,t);
+ float2 cluster=dir*(.31+.28*d)*(1-.24*abs(level));
+ x=ground(j)+(1-mainRock)*cluster*(1+1.1*(1-pull));
+ float launch=max(0,u);
+ float speed=k.x*launch*(1.04+launch*8.6);
+ float rest=.28+2.26*smoothstep(2.12,4.26,t)+.068*sin(t*4.8+j);
+ y=rest+speed+level-.11*pulse((u+.05)*11);
+ size=lerp(.13+.24*e,.81,mainRock);
+ y=lerp(-1.85+level*.24,y,form);
+ size*=smoothstep(.1,.4,form)*(1-smoothstep(.19,.28,u));
+ angle=i+.23*t+launch*3.2;
+}else if(id>=1050){
+ // Descending core and its seven satellites share the instant of contact.
+ float dt=t-landAt(j);
+ float lead=max(0,-dt);
+ float height=lead*(44-19*lead);
+ float hero=id<1055?1:0;
+ float2 target=strike(j);
+ float2 side=dir*(1-hero)*(.48+b*.41);
+ x=target+float2(-height*.44,.13*height)+side;
+ y=.46+height+(1-hero)*(.23+.81*d);
+ size=lerp(.13+.22*e,.69,hero)*smoothstep(-.32,-.17,dt)*(1-smoothstep(-.014,.028,dt));
+ angle=i+9*dt;
+}else if(id<240){
+ float age=w-.51*d;
+ float up=smoothstep(-.06,.105,age);
+ x=ground(j)+dir*(.44+1.27*b+pop(age,3)*.52);
+ size*=1.24*up*(1-smoothstep(4.79,5.2,t));
+ y=size*.31+.53*e*pop(age,3.7)+.39*pop(u,7);
+ angle=i+c*min(age,1);
+}else if(id<470){
+ float age=t-.33*d+.16;
+ float f=frac(c+max(0,age)*(.15+.34*d)*k.y);
+ size=(.012+.103*e*e)*smoothstep(0,.64,age)*(1-smoothstep(4.75,5,t))*sin(PI*f);
+ x=turn(dir,age*(.34+.42*b))*(.64+3.52*b)*(1+.12*sin(5*f));
+ y=.22+f*7.7;
+}else{
+ float age=t-landAt(j);
+ x=strike(j)+dir*(.21+1.09*d);
+ if(id<730){
+  size*=.87*smoothstep(-.028,.051,age)*(1-smoothstep(9.08+b*.44,9.98,t));
+  y=size*(.28+e)+.64*pop(age,6.2)*d;
+  angle=i+min(age,.31)*c;
+ }else{
+  size=(.018+.44*pow(e,4))*smoothstep(-.014,.042,age);
+  float flight=1.04+1.81*d;
+  float life=saturate(age/flight);
+  float span=(3+10*c)*k.z;
+  x+=float2(dir.x*1.63,dir.y)*span*(life+.14*sin(life*PI));
+  y=.12+life*(1-life)*flight*flight*k.w;
+  size*=1-smoothstep(.77,1,life);
+  angle=i+age*5*c;
+ }
+}
+item.pos=float3(x.x,y,x.y);
+item.angle=angle;
+item.size=max(.00001,size);
+item.color=float3(b,c,d);"
+19 "" 4 0 0 1.15 3.4 1 1 0 0 0 0 "// @params Fissures|Heat|Sky|Gloss
+clip(p.y+.025);
+float3 r=reflect(-v,n);
+float3 base=float3(.009,.004,.024)*(.32+color.x);
+float rim=pow(1-saturate(dot(n,v)),4);
+float t=time;
+float3 lit=float3(.12,.17,.48)*pow(saturate(r.y),7)*k.z+violet()*(.069*rim+.17*saturate(-n.y));
+float3 c=base+lit*(.14+.51*color.z);
+float shock=pop(t-landAt(id%5),8);
+if(id<110){
+ float2 a=float2(uv.x*6,uv.y*8);
+ float f=mist(a+vn(a*1.8)*.72);
+ float g=uv.y*3.86+1.06*f+.11*sin(uv.x*12.566+id)+.28*sin(uv.x*6.283+id*4);
+ float crack=abs(frac(g)-.5);
+ float glow=pulse(crack*124)+.13*pulse(crack*27);
+ float power=smoothstep(1.99,2.93,t)*smoothstep(.395,.725,f+.114*sin(t*5+id));
+ float3 veins=float3(1,.058,.71)*k.x*power*(glow*6.7+.068*rim);
+ float launch=pop(t-liftAt(id%5),17);
+ c=c*.47+veins+goldFX()*launch*(.22+rim*3)+float3(.24,.06,.33)*k.w*pow(saturate(dot(r,normalize(float3(.45,.86,-.3)))),24);
+}
+if(id>=1050){
+ float lead=landAt(id%5)-t;
+ float blaze=1-smoothstep(.03,.16,lead);
+ float fissure=pulse((mist(uv*7+id)-.52)*46);
+ return c+pink()*(.049+fissure*4+rim*.88)+goldFX()*blaze*(.32+rim*3+fissure*9);
+}
+if(id>=470){
+ float melt=pow(saturate(-n.y+.28),3)*(.5+color.y);
+ if(id<730)c+=float3(.86,.14,1)*melt*k.y*(.72+.28*sin(7*t+id));
+ if(id>=730)c+=float3(.076,.11,.257)*pow(saturate(r.y*.89+r.x*.44),5);
+ c+=shock*pink()*(.24+rim*2+2*saturate(-n.y));
+}
+return c;"
+27 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+4 "" 1 5 0 1 0 0 0 0 0 0 0 "float3 s=sphere(uv);
+if(id<150)s.y*=1+hash(id+15)*19;
+else if(id<330)s.y*=1+hash(id+15)*8;
+else {s.y*=2.6;s.xy=turn(s.xy,id);}
+return s;"
+12 "" 2 1090 0 1 0 0 0 0 0 0 0 "float i=id+9,b=hash(i),c=hash(i+145),d=hash(i+76);
+float2 dir=float2(sin(i*2.4),cos(i*2.4));
+int j=id%5;
+if(id<150){
+ float u=frac(c+time*(.34+.5*d));
+ float2 x=dir*(.12+3.45*b);
+ item.pos=float3(x.x,9*u,x.y);
+ item.size=(.003+.022*pow(d,4))*sin(u*PI)*(1-smoothstep(3.55,4.6,time));
+ item.color=lerp(pink(),float3(1,.21,.057),step(.74,c))*(1+21*d*d);
+}else if(id<330){
+ float age=time-liftAt(j)-.105*b;
+ float2 x=ground(j)+dir*(.071+.39*c+age*1.35);
+ item.pos=float3(x.x,age*(4+d*21)+1-age*age*10,x.y);
+ item.size=(.004+.014*c)*smoothstep(-.05,.03,age)*(1-smoothstep(.22,.68,age));
+ item.color=goldFX()*(5+19*d);
+}else{
+ float age=time-landAt(j)-.043*b;
+ float2 x=strike(j)+dir*age*(3+13*c);
+ item.pos=float3(x.x,age*(6+d*16)-7*age*age,x.y);
+ item.size=(.014+.075*c*c)*smoothstep(0,.026,age)*(1-smoothstep(.135,.5+.28*d,age));
+ item.color=lerp(float3(1,.26,.026),pink(),step(.19,d))*(10+37*b);
+}
+item.size=max(.00001,item.size);"
+20 "" 4 0 0 1 0 0 0 0 0 0 0 "return color;"
+28 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+37 "" 8 0 0 1 1.15 1 1 0 0 0 0 "// @params Warp|Dust|Curtain|Core
+float2 ar=float2(rightAspect.w,1);
+float2 q=(uv-.5)*ar;
+float t=time;
+float zoom=step(4.69,t);
+float2 p=(q-groundUV(0))*lerp(1,1.88,zoom);
+float active=1-smoothstep(4.64,4.99,t);
+float2 axis=float2(p.x,p.y*3.1);
+float radius=length(axis);
+float m=mist(p*float2(12,5)+float2(0,t*3));
+float w=p.x+.019*(m-.5)+.011*sin(p.y*14+t*5);
+float tide=vn(float2(w*110,t*2));
+float stripe=pow(tide,6);
+float pillar=pulse(w*3.6)*(1-smoothstep(-.09,.04,p.y))*active;
+float charge=.43+.54*pulse((t-.52)*3.9)+.38*pulse((t-2.05)*3.6);
+float2 orb=projectFX(float3(0,coreY(),0));
+float keep=smoothstep(.041,.096,length(q-orb));
+float2 bend=float2((m-.5)*.032,(tide-.5)*.014)*pillar*keep;
+float2 unit=axis/max(.01,radius);
+
+float2 wind=unit*3.81+axis*4.4-unit*(t*1.3)+.89*m;
+float haze=mist(wind);
+float billow=mist(wind*2.1+haze*3.1+float2(.33*t,-t));
+float cloud=smoothstep(.32,.77,haze*.61+.39*billow);
+float2 pp=float2(abs(p.x),p.y);
+float puff=0;
+[unroll]for(int l=0;l<4;l++){
+ float phase=frac(t*.92+.25*l+step(0,p.x)*.29);
+ float2 center=float2(.22+.49*phase,-.006-.045*phase+.046*sin(l*3.97+p.x));
+ float2 sep=(pp-center)/(.058+.11*phase);
+ float v=mist(sep*1.75+float2(12*l+t*.86,t*.71));
+ puff+=pulse(length(sep*float2(.85,1.43)))*sin(phase*PI)*smoothstep(.25,.78,v+.24*(m-.5));
+}
+float dust=(.34*pulse((radius-.47)*4.8)*cloud+1.72*puff)*active*k.y;
+bend+=unit*dust*.005;
+float3 fog=float3(.073,.033,.052)*dust;
+fog+=violet()*pillar*k.z*(.034+stripe*.38+.12*m)*charge;
+float flares=pow(saturate(vn(float2(p.x*45+2*m,p.y*2+t*3))),5);
+fog+=float3(.51,.058,1)*flares*pillar*pulse(p.y*4)*1.32;
+fog+=k.w*float3(.44,.07,1)*pulse(length(p*float2(4.8,5.9)+float2(0,.73)))*active*charge*.56;
+float plume=0;
+[unroll]for(int j=0;j<5;j++){
+ float b=t-breakAt(j),s=t-landAt(j);
+ float2 delta=q-groundUV(zoom>.5?strike(j):ground(j));
+ float age=zoom>.5?s:b;
+ float push=pop(age,4.9);
+ float rad=length(delta*float2(1,2.4));
+ bend+=delta/max(.01,rad)*push*.022*pulse((rad-age*1.19)*28);
+ plume+=push*pulse(length((delta+float2(0,.063))*float2(6,9)))*(.4+billow);
+}
+float helix=p.x+.13*sin(6.6*p.y+t*6.1)+.054*(m-.5);
+float stream=pulse(helix*29)*smoothstep(.32,.81,mist(float2(helix*14,p.y*5+t*4)))*pillar;
+fog+=float3(.29,.048,.73)*stream;
+float glass=pulse((tide-.69)*48)*pillar;
+fog+=violet()*(.072+.21*m)*glass;
+bend+=float2(.003,.018)*glass*keep;
+float shard=vn(float2(p.x*52+1.56*m,t*.91));
+float rays=smoothstep(.48,.83,shard)*pulse(p.y*6.7)*pillar;
+fog+=float3(.28,.034,.98)*rays*.83;
+fog+=float3(.23,.051,.48)*pulse(radius*2.08)*active*(.23+charge*m);
+float3 sceneColor=inputFrame.SampleLevel(linearClamp,uv+k.x*bend/ar,0).rgb;
+float2 lane=q-groundUV(0);
+float2 travelVec=groundUV(pathEnd())-groundUV(0);
+float z=saturate(dot(lane,travelVec)/dot(travelVec,travelVec));
+float2 off=lane-travelVec*z;
+float residual=pulse(off.x*10)*pulse((off.y+.048)*11)*smoothstep(4.79+z*.87,5.1+z*.87,t)*(1-smoothstep(6,7.8,t));
+float heat=pow(saturate(vn(float2(q.x*98+m*2.7,q.y*9+t*5))),3);
+fog+=violet()*residual*(m*.64+.46*heat);
+fog+=float3(.136,.076,.24)*pulse(length((off+float2(0,.059))*float2(3.1,5.5)))*cloud*smoothstep(5.14,5.88,t)*(1-smoothstep(6.39,7.86,t));
+fog+=lerp(float3(.45,.1,1),float3(1,.055,.59),zoom)*plume*.42;
+float burstAge=max(0,t-4.8);
+float2 rise=q-lerp(float2(.107,.165),float2(-.18,.27),saturate(burstAge*1.12));
+float halo=pulse(length((rise+float2(0,.177))*float2(4,4.6)))*smoothstep(4.79,4.97,t)*(1-smoothstep(5.58,5.99,t));
+fog+=float3(1,.057,.69)*halo*(.32+.51*billow);
+return sceneColor*(1-saturate(.31*dust+.24*glass)) + fog;"
+45 "" 8 0 0 1 1 1 1 0 0 0 0 "// @params Gold|Trails|Flash|Blades
+float2 q=(uv-.5)*float2(rightAspect.w,1);
+float3 c=color;
+float t=time;
+[unroll]for(int j=0;j<5;j++){
+ float u=t-liftAt(j);
+ float2 delta=q-groundUV(ground(j));
+ float height=-delta.y;
+ float flame=pop(u,6.6)*smoothstep(-.017,.087,height)*(1-smoothstep(2.9*u+.054,2.9*u+.34,height));
+ float x=delta.x+.0022*sin(height*18+j+12*t);
+ float flutter=vn(float2(j*21+height*7-t*18,t*6));
+ float condense=pulse((u-.048)*17.2);
+ float beam=pulse(x*359)*9+pulse(x*103)*1.7+pulse(x*23)*.24;
+ float flare=pulse(length(float2(x*14,(height-.18)*6)))*condense;
+ c+=goldFX()*k.x*(flame*beam*(.1+1.69*flutter)+flare*1.66);
+ float streak=pop(u-.068,4)*smoothstep(.078,.58,height);
+ float tail=x-.012*sin(height*12+t*7)-(.19+.44*saturate(u))*height*height*sin(j*4+1);
+ float ribbon=tail+.03*(flutter-.5);
+ c+=k.y*streak*violet()*(pulse(tail*21)*(.27+.6*flutter)+pulse(ribbon*77)*.51);
+ c*=1-.56*streak*pulse((tail+.031)*34);
+ float b=t-landAt(j);
+ float2 impact=q-groundUV(strike(j));
+ float ht=-impact.y;
+ float slash=impact.x+ht*.42;
+ float d=max(0,-b);
+ float2 target=strike(j);
+ float heightFall=d*(44-19*d);
+ float2 head=projectFX(float3(target.x-heightFall*.44,.46+heightFall,target.y+.13*heightFall));
+ float2 streakDelta=q-head;
+ float behind=-streakDelta.y;
+ float sparkTrail=pulse((streakDelta.x+behind*.46)*48)*pulse(behind*6)*smoothstep(.013,.072,behind);
+ c+=pink()*sparkTrail*smoothstep(-.22,-.061,b)*(1-smoothstep(0,.034,b))*1.6;
+ float slam=pulse((b+.021)*31);
+ float dart=smoothstep(-.02,.04,ht)*pulse(slash*55)*pulse((ht+b*3.2-.028)*11)*slam;
+ c+=k.w*(goldFX()+pink()*.48)*dart*12;
+ float burst=pop(b,13)*pulse(length(impact*float2(8,7)));
+ c+=k.z*(pink()+.09)*burst*1.85;
+}
+return c;"
+53 "" 8 0 0 1 1 1 0.77 0 0 0 0 "// @params Shake|Smear|Zoom|Edge
+float t=time;
+float2 ar=float2(rightAspect.w,1);
+float2 q=(uv-.5)*ar;
+float weight=0;
+float2 focus=0;
+[unroll]for(int j=0;j<5;j++){
+ float dig=pop(t-breakAt(j),22)*.29;
+ float lift=pop(t-liftAt(j),22)*.28;
+ float slam=pop(t-landAt(j),24);
+ weight+=dig+lift+slam;
+ focus+=(dig+lift)*groundUV(ground(j))+slam*groundUV(strike(j));
+}
+focus/=max(weight,.001);
+float2 shake=float2(wobble(1.67*t),wobble(t*2.32+.31))*weight;
+float2 smear=float2(.027,-.036)*weight*sin(31*t)+.038*shake;
+float2 center=uv+(.023*k.x*shake-(q-focus)*weight*.023*k.z)/ar;
+float2 spread=(k.y*smear+(q-focus)*weight*.073*k.z)/ar;
+float3 c=0;
+[unroll]for(int a=-5;a<=5;a++){
+ c+=inputFrame.SampleLevel(linearClamp,center+spread*(a*.1),0).rgb;
+}
+return c/11*saturate(1-k.w*dot(q,q));"
+256 "" 9 0 0 0 10 0 .77 1.94 0 2.77 0 0 ""
+257 "" 9 4690 0 0 13 0 -.31 1.96 -2 3.35 -6 0 ""
+-1
+.035 2 1 1 .38 1.2 .55 .71 .06 .04 .16 .13 0 1 .18 1 1 0 .24 .002 .11 .18 0 .5 0 1 0 0
+0
+STAGE 0 "Choreography and fields"
+STAGE 1 "Polar flow and impact waves"
+STAGE 2 "Plasma shells"
+STAGE 10 "Opposed poles"
+STAGE 18 "Fresnel corona"
+STAGE 26 "Orbs"
+STAGE 3 "Levitation monoliths"
+STAGE 11 "Launch sequence and shrapnel"
+STAGE 19 "Vitreous crust and molten seams"
+STAGE 27 "Rock field"
+STAGE 4 "Stretched motes"
+STAGE 12 "Ions and golden fallout"
+STAGE 20 "Incandescence"
+STAGE 28 "Spark pass"
+STAGE 37 "Refraction and dust"
+STAGE 45 "Launch trails and reentry"
+STAGE 53 "Impact shutter"

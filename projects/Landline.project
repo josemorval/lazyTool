@@ -1,0 +1,537 @@
+STRATA11 60000 0
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 "" 12 0 0 0 0 0 0 0 0 0 0 "// @help Five 12-second locations share a cold palette, a directional key and a common weather clock.
+int place() { return min(4, (int)(time / 12)); }
+float rnd(float2 p) {
+    float3 v = frac(p.xyx * float3(.1031, .103, .0973));
+    v += dot(v, v.yzx + 33.33);
+    return frac((v.x + v.y) * v.z);
+}
+float noise2(float2 p) {
+    float2 i = floor(p), f = frac(p);
+    f = f * f * (3 - 2 * f);
+    return lerp(lerp(rnd(i), rnd(i + float2(1, 0)), f.x),
+                lerp(rnd(i + float2(0, 1)), rnd(i + 1), f.x), f.y);
+}
+float weather(float2 p) {
+    float sum = 0;
+    [unroll] for (int oct = 0; oct < 5; oct++) {
+        sum += noise2(p) * (.52 * exp2(-float(oct)));
+        p = turn(p, .63) * 2.12 + 9.4;
+    }
+    return sum;
+}
+float3 sight(float2 st) {
+    float2 ndc = (st * 2 - 1) * float2(1, -1) - sampleInfo.yz;
+    return normalize(forwardLens.xyz * forwardLens.w +
+                     rightAspect.xyz * ndc.x * rightAspect.w + upFocus.xyz * ndc.y);
+}
+float3 mist() {
+    int scene = place();
+    if (scene == 0)
+        return float3(.52, .61, .62);
+    if (scene == 1)
+        return float3(.08, .091, .092);
+    if (scene == 2)
+        return float3(.104, .145, .165);
+    if (scene == 3)
+        return float3(.17, .212, .24);
+    return float3(.096, .14, .132);
+}
+float ground(float2 p) {
+    float bank = smoothstep(2.2, 9, abs(p.x));
+    float n = weather(p * .24);
+    if (place() == 1)
+        return -.12 + bank * (.6 + n * 6.4) + .036 * noise2(p * 3);
+    return -.12 + bank * (n * 3 - .4) + .22 * noise2(p * .61);
+}
+float2 fir(int i) {
+    float side = i % 2 == 0 ? 1 : -1;
+    float2 seed = float2(i, 41);
+    return float2(side * (2.36 + pow(rnd(seed), 1.05) * 24), rnd(seed + 7) * 52 - 19);
+}
+float treeHeight(int i) { return 6.5 + 11 * rnd(float2(i, 24)); }
+float3 lamp(float z) { return float3(.12, 4.32, z); }
+static const float3 concrete = float3(.295, .32, .318);
+static const float3 rust = float3(.255, .062, .032);
+static const float3 iron = float3(.036, .042, .044);
+static const float3 amberLamp = float3(28, 7, .6);
+struct Beam {
+    float3 a;
+    float3 b;
+    float w;
+    float d;
+    float3 paint;
+};
+Beam span(float3 a, float3 b, float w, float d, float3 paint) {
+    Beam o;
+    o.a = a;
+    o.b = b;
+    o.w = w * .5;
+    o.d = d * .5;
+    o.paint = paint;
+    return o;
+}
+Beam block(float3 p, float3 size, float3 paint) {
+    float3 dy = float3(0, size.y * .5, 0);
+    return span(p - dy, p + dy, size.x, size.z, paint);
+}
+Beam skipPart() { return block(float3(0, -90, 0), float3(.01, .01, .01), 0); }"
+1 "" 12 0 0 0 0 0 0 0 0 0 0 "// @help Trunks use exactly the same random roots as the foliage. The telegraph wire is a sampled catenary approximation.
+Beam winter(int i) {
+    if (place() == 0) {
+        if (i < 430) {
+            float2 xz = fir(i);
+            float3 root = float3(xz.x, ground(xz) - .18, xz.y);
+            float h = treeHeight(i);
+            return span(root, root + float3(.4 * sin(i), h, .18), .019 * h, .017 * h,
+                        float3(.041, .032, .018));
+        }
+        if (i == 430)
+            return block(float3(0, 3.8, 20), float3(.15, 8, .15), iron);
+        if (i == 431)
+            return block(float3(0, 7.8, 20), float3(2, .13, .16), iron);
+        if (i == 432)
+            return block(float3(0, 7.99, 20), float3(.21, .21, .21), amberLamp);
+        return skipPart();
+    }
+    // Broken verge, tarmac, roadside paint and a row of timber poles.
+    if (i == 0)
+        return block(float3(0, -.17, 4), float3(5.8, .34, 62), float3(.058, .067, .07));
+    if (i < 3)
+        return block(float3(i == 1 ? -2.59 : 2.59, .01, 4), float3(.072, .01, 62),
+                     float3(.56, .56, .47));
+    if (i < 23)
+        return block(float3(0, .01, (i - 3) * 3 - 22), float3(.09, .01, 1.3),
+                     float3(.62, .44, .103));
+    if (i == 516)
+        return block(float3(-2.78, 1.61, 1.76), float3(.06, .06, .03), iron);
+    if (i < 26) {
+        if (i == 23)
+            return block(float3(-2.78, .78, 1.8), float3(.048, 1.65, .048), iron);
+        if (i == 24)
+            return span(float3(-3.0, 1.54, 1.8), float3(-2.56, 1.98, 1.8), .05, .62,
+                        float3(1.43, .68, .03));
+        return block(float3(-2.78, 1.82, 1.76), float3(.046, .22, .03), iron);
+    }
+    int j = (i - 26) % 54, pole = (i - 26) / 54;
+    if (pole > 8)
+        return skipPart();
+    float z = -17 + pole * 7;
+    float3 base = float3(-3.39, 0, z);
+    if (j == 0)
+        return block(base + float3(0, 3, 0), float3(.23, 6.6, .24), float3(.035, .024, .016));
+    if (j == 1)
+        return block(base + float3(0, 5.88, 0), float3(2.6, .18, .16), iron);
+    if (j == 2)
+        return block(base + float3(0, 6.43, 0), float3(.12, .19, .12),
+                     amberLamp * (.65 + .35 * sin(time * 4 - pole)));
+    if (j < 6)
+        return block(base + float3((j - 4) * 1.09, 6.06, 0), float3(.11, .24, .1), iron);
+    float lane = (j - 6) / 16;
+    float t = ((j - 6) % 16) / 16.0;
+    float3 a = base + float3((lane - 1) * 1.09, 6.18, 7 * t);
+    float3 b = a + float3(0, 0, 7.0 / 16);
+    a.y -= 3.9 * t * (1 - t);
+    t += 1.0 / 16;
+    b.y -= 3.9 * t * (1 - t);
+    return span(a, b, .024, .024, iron * .3);
+}"
+2 "" 12 0 0 0 0 0 0 0 0 0 0 "// @help Repeat a steel truss bay. In each bay the diagonals carry the eye to the next lamp.
+Beam bridge(int i) {
+    if (i == 0)
+        return block(float3(0, -.18, 6), float3(10, .36, 72), float3(.076, .085, .084));
+    if (i == 1)
+        return block(float3(0, .13, 6), float3(.6, .26, 72), concrete);
+    int bay = (i - 2) / 24;
+    if (bay >= 14)
+        return skipPart();
+    int j = (i - 2) % 24;
+    float z = -24 + bay * 5;
+    float s = j % 2 == 0 ? -1 : 1;
+    float3 a = float3(s * 4.65, 0, z);
+    if (j < 2)
+        return block(a + float3(0, 3.4, 0), float3(.41, 7, .45), rust);
+    if (j < 4)
+        return span(a + float3(0, .8, 0), a + float3(0, 6.64, 5), .26, .27, rust);
+    if (j < 6)
+        return block(a + float3(0, 6.75, 2.5), float3(.52, .56, 5.1), rust);
+    if (j < 8)
+        return block(a + float3(0, .94, 2.5), float3(.6, .55, 5.1), rust);
+    if (j < 10)
+        return block(a + float3(-s * .34, .28, 2.5), float3(.52, .56, 5.1), concrete * .58);
+    if (j < 12)
+        return span(a + float3(0, 6.45, 0), a + float3(-s * 9.3, 6.45, 5), .115, .115,
+                    rust * .7);
+    if (j == 12)
+        return block(float3(0, 6.72, z), float3(9.4, .48, .42), rust);
+    if (j == 13)
+        return block(float3(.12, 2.28, z), float3(.066, 4.15, .066), iron);
+    if (j < 16)
+        return span(lamp(z), lamp(z) + float3(1.34 * s, .59, 0), .067, .063, iron);
+    if (j < 18)
+        return span(lamp(z) + float3(.87 * s, .34, 0), lamp(z) + float3(1.56 * s, .6, 0), .14,
+                    .083, amberLamp * (.86 + .14 * cos(time * 7 + bay)));
+    if (j < 20)
+        return block(float3(s * 2.35, .007, z), float3(.057, .014, 2.45), concrete);
+    if (j < 22)
+        return block(a + float3(-s * .27, .33, 0), float3(.9, .65, .76), rust * .55);
+    return block(a + float3(-s * .3, 1.48, 2.5), float3(.09, .09, 5), iron);
+}"
+3 "" 12 0 0 0 0 0 0 0 0 0 0 "// @help The flooded district is mirrored below water. A separate screen pass roughens its reflected half.
+Beam district(int i) {
+    // Alternating walls, deep voids and walkways leave a path through the water.
+    if (i < 192) {
+        int cell = i / 8, part = i % 8;
+        float side = cell % 2 == 0 ? 1 : -1;
+        float z = -9 + floor(cell / 2.0) * 6.5;
+        float height = 3 + floor(8 * rnd(float2(12, cell)));
+        float x = side * (6.4 + 3 * rnd(float2(cell, 14)));
+        float3 p = float3(x, 0, z);
+        float3 stone = concrete * (.56 + .58 * rnd(float2(13, cell)));
+        if (part == 0)
+            return block(p + float3(side * 1.95, height * .5, 0), float3(2, height, 5.6),
+                         stone * .54);
+        if (part == 1)
+            return block(p + float3(0, height * .5, 2.4), float3(5.8, height, .87), stone);
+        if (part == 2)
+            return block(p + float3(0, height * .5, -2.4), float3(5.8, height, .87), stone);
+        if (part == 3)
+            return block(p + float3(0, height - .41, 0), float3(5.8, .82, 4.4), stone);
+        if (part == 4)
+            return block(p + float3(0, 1.3, 0), float3(5.8, 2.6, 4.8), stone * .79);
+        if (part == 5)
+            return block(p + float3(-side * 2.7, .42, 0), float3(2.6, .84, 5.6), stone * .7);
+        if (part == 6)
+            return block(p + float3(side * .85, 3.8, 0), float3(.12, .12, 1.05),
+                         amberLamp * .45);
+        return block(p + float3(-side, 1.57, 0), float3(.56, 3.14, .6), stone);
+    }
+    if (i < 240) {
+        int stair = i - 192;
+        float z = -4 + .345 * stair;
+        float top = .27 + min(stair, 47 - stair) * .108;
+        return block(float3(1.38, top * .5, z), float3(1.68, top, .347), concrete);
+    }
+    if (i < 247)
+        return block(float3(0, 4.6 + (i % 3) * 1.58, 9 + (i - 240) * 7.3),
+                     float3(22, .54, 1.2), concrete * .82);
+    if (i < 277) {
+        float h = 4 + 9 * rnd(float2(i, 28));
+        return block(float3((i % 10 - 5) * 4, h * .5, 23 + (i % 3) * 6), float3(3.75, h, 4),
+                     concrete * .62);
+    }
+    if (i < 290)
+        return block(float3(-4.6, .17, (i - 277) * 1.71 - 10), float3(1.7, .34, 1.66),
+                     concrete * .87);
+    return skipPart();
+}
+Beam tower(int i) {
+    int j = i % 20, floorId = i / 20;
+    if (floorId >= 13)
+        return skipPart();
+    float y = floorId * 3.86 - 6;
+    float side = j % 2 == 0 ? -1 : 1;
+    float3 tint = concrete * (.69 + .38 * rnd(float2(12, i)));
+    if (j < 4)
+        return block(float3(side * 4, y + 1.93, (j < 2 ? -1 : 1) * 4), float3(.82, 3.88, .8),
+                     tint);
+    if (j < 6)
+        return block(float3(0, y, side * 4), float3(9, .83, .72), tint);
+    if (j < 8)
+        return block(float3(side * 4, y, 0), float3(.64, .83, 9), tint);
+    if (j < 10)
+        return span(float3(side * 4, y + .19, -4), float3(side * 4, y + 3.74, 4), .38, .49,
+                    tint);
+    if (j < 12)
+        return span(float3(-4, y + .19, side * 4), float3(4, y + 3.74, side * 4), .46, .42,
+                    tint);
+    float a = floorId * .84;
+    float2 radial = float2(cos(a), sin(a));
+    float2 axis = float2(-radial.y, radial.x);
+    float2 p = radial * 1.7;
+    if (j == 12)
+        return span(float3(p.x - axis.x * 5, y, p.y - axis.y * 5),
+                    float3(p.x + axis.x * 5, y, p.y + axis.y * 5), .55, .65, tint);
+    if (j == 13)
+        return block(float3(p.x, y - .62, p.y), float3(.09, .8, .09), iron);
+    if (j == 14)
+        return block(float3(p.x, y - 1, p.y), float3(.61, .19, .61), iron);
+    if (j == 15)
+        return block(float3(p.x, y - 1.11, p.y), float3(.45, .065, .45),
+                     floorId % 3 == 0 ? amberLamp : float3(11, 17, 14));
+    if (j < 18)
+        return span(float3(-side * 4, y - 1.6, side * 3.2),
+                    float3(side * 4, y + 1.6, side * 3.2), .49, .62, tint);
+
+    return block(float3(0, y + 1.93, side * 6.8), float3(14, 3.87, .57), concrete * .56);
+}"
+8 "" 16 1040 0 0 0 0 0 0 0 0 0 "// @help Two consecutive records describe one oriented beam. One holds endpoints, the other carries paint.
+int index = id / 2;
+int scene = place();
+Beam beam;
+if (scene < 2)
+    beam = winter(index);
+else if (scene == 2)
+    beam = bridge(index);
+else if (scene == 3)
+    beam = district(index);
+else
+    beam = tower(index);
+Item data;
+data.pos = beam.a;
+data.color = id % 2 ? beam.paint : beam.b;
+data.size = beam.w;
+data.angle = beam.d;
+result[id] = data;"
+16 "parts" 14 0 0 0 0 0 0 0 0 0 0 ""
+24 "" 1 4 0 0 0 0 0 0 0 0 0 "// @flat
+// @help Extrude a square ring between endpoints. Close both caps and mirror the city under the waterline.
+Item part = buf_parts[2 * (id % 520)];
+float3 axis = normalize(part.color - part.pos);
+float3 guide = abs(axis.y) > .98 ? float3(0, 0, 1) : float3(0, 1, 0);
+float3 U = normalize(cross(axis, guide));
+float3 V = cross(axis, U);
+float a = uv.x * 2 * PI + PI * .25;
+float cap = saturate(min(uv.y, 1 - uv.y) * 4);
+float3 pointOnAxis = lerp(part.pos, part.color, saturate(uv.y * 2 - .5));
+float3 p = pointOnAxis + cap * 1.414214 * (U * cos(a) * part.size + V * sin(a) * part.angle);
+if (id >= 520)
+    p.y = -p.y;
+return p;"
+32 "" 2 1040 0 0 0 0 0 0 0 0 0 "// @help The second half of the draw is enabled for the reflected city only.
+Item tint = buf_parts[2 * (id % 520) + 1];
+item.color = tint.color;
+item.size = (id < 520 || place() == 3) && tint.pos.y > -80 ? 1 : 0;"
+40 "" 4 0 0 1 1 1 0 0 0 0 0 "// @params Stains|Panel grid|Lamp power
+// @help Project grain onto the dominant face. Darken construction joints and add mineral streaks.
+if (color.r > 5)
+    return color * k.z;
+float3 wall = float3(p.x, abs(p.y), p.z);
+float2 st = abs(n.y) > .75 ? wall.xz : float2(abs(n.z) > .65 ? p.x : p.z, wall.y);
+float grit = noise2(st * 65);
+float streak = weather(st * float2(6, .47));
+float stain = lerp(.54, 1.39, streak) * (.74 + .46 * grit);
+float2 joint = abs(frac(st * float2(.5, .83)) - .5);
+float seam = smoothstep(.486, .499, max(joint.x, joint.y));
+float hole = 1 - smoothstep(.014, .028, length(frac(st *float2(1, 1.66)) - .11));
+if (place() == 2 && color.r > .2 && color.g < .1) {
+    float2 rivet = abs(frac(st * 5) - .5);
+    stain *= .92 - .46 * (1 - smoothstep(.04, .081, length(rivet)));
+}
+if (place() >= 3)
+    stain *= 1 - k.y * (.34 * seam + .64 * hole);
+float3 base = color * lerp(1, stain, k.x);
+if (place() == 2 && abs(p.y) < .03) {
+    float pool = exp(-.55 * abs(p.x)) * pow(.5 + .5 * cos((p.z - 1) * 1.256 + grit * .32), 6);
+    base += float3(.46, .13, .028) * pool;
+}
+if (place() == 0 && color.r < 1)
+    base *= .49 + .84 * noise2(p.xz * 32 + wall.y * .76);
+if (place() == 1 && abs(p.y) < .04)
+    base *= .49 + .54 * weather(st * 1.65);
+return base;"
+48 "" 5 0 0 0 0 0 0 0 0 0 0 ""
+9 "" 1 160 0 0 0 0 0 0 0 0 0 "// @help The forest floor and roadside banks share this world-space elevation function.
+float2 p = (uv - .5) * float2(56, 76);
+return float3(p.x, ground(p), p.y);"
+17 "" 2 1 0 0 0 0 0 0 0 0 0 "// @help Hide the terrain after the second cut.
+item.size = place() <= 1 ? 1 : 0;"
+25 "" 4 0 0 0 0 0 0 0 0 0 0 "// @help Steep faces expose rock. Fine grain breaks up flat areas.
+float frost = smoothstep(.57, .92, n.y + noise2(p.xz * 4) * .26);
+float grass = place() == 0 ? .06 : .69;
+return lerp(float3(.02, .023, .024), float3(.84, .9, .95), frost) *
+       (.83 + .19 * noise2(p.xz * 42) - grass);"
+33 "" 5 0 0 0 0 0 0 0 0 0 0 ""
+10 "" 1 8 0 0 0 0 0 0 0 0 0 "// @flat
+// @help Fold each branch along its central rib. A serrated silhouette suggests smaller fans of needles.
+float u = uv.x;
+float v = uv.y * 2 - 1;
+float feather = .56 + .44 * cos(8 * PI * u + 2 * v);
+float w = (1 - u) * (.22 + .37 * sin(u * PI)) * feather;
+float droop = -.21 * sin(u * PI) - .18 * u - .09 * abs(v) * feather;
+return float3(u + .16 * v * v * (1 - u), droop, v *w);"
+18 "" 2 22360 0 0 0 0 0 0 0 0 0 "// @help Follow a spiral up each tree and taper the length of the upper branches.
+int tree = id / 52;
+float level = (id % 52) / 52.0;
+float2 xz = fir(tree);
+float h = treeHeight(tree);
+float height = h * (.32 + .65 * level);
+item.pos = float3(xz.x + .4 * sin(tree) * height / h, ground(xz) + height, xz.y);
+item.size = place() == 0 ? h * (.158 - .122 * level) * (.67 + .52 * hash(id)) : 0;
+item.angle = id * 2.39996 + .36 * hash(id + 8);
+item.color = float3(.009, .051, .041) * (.52 + .83 * hash(id));"
+26 "" 4 0 0 0 0 0 0 0 0 0 0 "// @help Upward facing facets hold small patches of snow.
+return color + float3(.165, .175, .18) * smoothstep(.76, .97, n.y) *
+                   smoothstep(.52, .77, noise2(p.xz * 9));"
+34 "" 21 0 0 0 0 0 0 0 0 0 0 ""
+11 "" 1 3 0 0 0 0 0 0 0 0 0 "// @help A tapered blade bends under a small wind signal.
+float y = uv.y;
+return float3((uv.x - .5) * .064 * (1 - y) + y * y * (.21 + .11 * sin(time + id)), y, 0);"
+19 "" 2 18000 0 0 0 0 0 0 0 0 0 "// @help Cluster dry grass outside the clearing. Each clump shares a root.
+float2 seed = float2(id / 12, 11);
+float2 p = float2((rnd(seed) - .5) * 22, rnd(seed + 88) * 33 - 17);
+p += float2(hash(id), hash(id + 74)) * .6;
+item.pos = float3(p.x, ground(p) - .08, p.y);
+item.size = place() == 0 && abs(p.x) > 1 ? .28 + .41 * hash(id + 57) : 0;
+item.color = float3(.123, .101, .045);
+item.angle = 6.28 * hash(id + 9);"
+27 "" 21 0 0 0 0 0 0 0 0 0 0 ""
+4 "" 6 0 0 1.54 0.038 0 0 0 0 0 0 "// @params Cloud scale|Wind
+// @help Project a moving octave field towards the horizon. The bright opening stays behind the silhouettes.
+float3 ray = sight(uv);
+float2 q = ray.xz / (abs(ray.y) + .16);
+float cloud = weather(q * k.x + float2(time * k.y, 8));
+float silver = pow(saturate(dot(ray, normalize(float3(-.44, .52, .9)))), 14);
+float lighting = .23 + 1.24 * smoothstep(.29, .75, cloud) + silver * .85;
+return mist() * lerp(1, lighting, smoothstep(.02, .34, abs(ray.y)));"
+12 "" 25 51 0 -126 39 1.08 0.88 0.91 0.96 1 1.9 ""
+20 "" 25 50 0 44 58 0.38 0 0.74 0.81 0.9 1 ""
+28 "" 8 0 0 0.043 1.18 1 0 0 0 0 0 "// @params Waves|Reflection|Scale
+// @help Test the ray against the flood level. Only distort reflected geometry behind that plane.
+if (place() != 3)
+    return color;
+float3 ray = sight(uv);
+float3 eye = eyeTime.xyz;
+float depth = inputFrame.SampleLevel(linearClamp, uv, 0).w;
+float t = eye.y / max(.0001, -ray.y);
+if (ray.y >= 0 || t * dot(ray, forwardLens.xyz) >= depth)
+    return color;
+float2 st = (eye + ray * t).xz * k.z;
+float wave = weather(st * float2(1.3, 6) + float2(.21, -.57) * time);
+float ripple = noise2(st * float2(7, 35) + time * .62);
+float2 offset = float2(ripple - .5, wave - .5 + .24 * (ripple - .5)) * k.x;
+float3 reflected = inputFrame.SampleLevel(linearClamp, uv + offset, 0).rgb;
+float fresnel = .14 + .74 * pow(1 + ray.y, 3);
+return float3(.005, .011, .014) + reflected * fresnel * k.y;"
+36 "" 8 0 0 1 0.72 1.07 0.42 0 0 0 0 "// @params Haze|Glow|Contrast|Snow
+// @help Depth gives real distance along the camera ray. Distance fog hides the end of each set.
+float3 ray = sight(uv);
+float depth = inputFrame.SampleLevel(linearClamp, uv, 0).w;
+float distanceToScene = depth / max(.01, dot(ray, forwardLens.xyz));
+int scene = place();
+float density = scene == 0   ? .054
+                : scene == 1 ? .053
+                : scene == 2 ? .064
+                : scene == 3 ? .026
+                             : .034;
+float fog = 1 - exp(-density * k.x * max(0, distanceToScene - 1.6));
+float3 c = depth >= 59.99 ? color : lerp(color, mist(), fog);
+if (scene == 3 && ray.y < 0 && -eyeTime.y / ray.y < distanceToScene) {
+    float waterFog = 1 - exp(-density * k.x * max(0, -eyeTime.y / ray.y - 1.6));
+    c = lerp(color, mist(), waterFog);
+}
+if (scene == 2 || scene == 4) {
+    [loop] for (int j = 0; j < 14; j++) {
+        float a = j * .84;
+        float3 sourcePoint = scene == 2 ? lamp(j * 5 - 24) + float3(0, .41, 0)
+                                        : float3(cos(a) * 1.7, j * 3.86 - 7.11, sin(a) * 1.7);
+        float3 rel = sourcePoint - eyeTime.xyz;
+        float d = dot(rel, ray);
+        if (d > 0 && d < distanceToScene + .44) {
+            float glow = exp(-length(rel - ray * d) * 2.6);
+            c += glow * k.y *
+                 (scene == 2 || j % 3 == 0 ? float3(.62, .19, .038) : float3(.24, .47, .39));
+        }
+    }
+}
+if (scene < 3) {
+    // Small windblown flecks in three depth bands with independent parallax.
+    [unroll] for (int layer = 0; layer < 3; layer++) {
+        float2 q = uv * float2(1.778, 1) * (22 + layer * 17) + float2(-1, -3 - layer) * time;
+        float2 seed = floor(q);
+        float2 delta = frac(q) - .1 - .8 * float2(rnd(seed), rnd(seed + 17));
+        float flake = 1 - smoothstep(.012, .065, length(delta * float2(1, .64)));
+        c += k.w * flake * step(.91, rnd(seed + 11)) * .43;
+    }
+}
+// The cloud cover thickens over the road. Fade up under the trees and out at the last lamp.
+// A brief exposure dip separates cuts without blending unrelated depths.
+float cut = abs(frac(time / 12 + .5) - .5) * 12;
+float shutter = lerp(.42, 1, smoothstep(0, .35, cut));
+float exposure = scene == 1 ? .69 : scene == 2 ? .78 : scene == 3 ? .76 : 1;
+return max(0, (c - .08) * k.z + .08) * exposure * shutter;"
+256 "" 9 0 0 1 7 0.13 -0.31 1.44 0 1.36 -7 0 ""
+257 "" 9 11999 0 0 7 -0.07 -1.28 1.57 0 2.74 7 0 ""
+258 "" 9 12000 0 1 8 0.12 -0.97 1.49 -1.8 2.18 -3 0 ""
+259 "" 9 23999 0 0 8 -0.12 -1.96 1.55 -0.78 3.48 13 0 ""
+260 "" 9 24000 0 1 8 -0.25 -0.58 1.62 0.5 1.94 -8 0 ""
+261 "" 9 35999 0 0 8 0.16 -1.36 1.55 -2.62 3.43 18 0 ""
+262 "" 9 36000 0 1 8 0.34 1.32 1.37 0.62 3.54 -4 0 ""
+263 "" 9 47999 0 0 8 -0.51 0.85 1.42 1.07 1.66 7 0 ""
+264 "" 9 48000 0 1 2.6 0.15 -4 1.46 0 6.6 0 0 ""
+265 "" 9 59999 0 0 1.1 1.98 -6.8 1.46 0 22 0 0 ""
+-1
+0 0 1 1 .29 .85 .58 .73 .22 .24 .22 .12 1 1.08 .18 .95 .81 -.04 .28 .023 .17 .46 0 .414 0 1 0 0
+0
+STAGE 0 "Winter light"
+STAGE 1 "Pines and line"
+STAGE 2 "Bridge sections"
+STAGE 3 "Flood and atrium"
+STAGE 8 "Fabricate parts"
+STAGE 16 "Beam atlas"
+STAGE 24 "Formwork"
+STAGE 32 "Paint schedule"
+STAGE 40 "Salt and rust"
+STAGE 48 "Build scene"
+STAGE 9 "Snow banks"
+STAGE 17 "Terrain switch"
+STAGE 25 "Snow crust"
+STAGE 33 "Draw ground"
+STAGE 10 "Fir branches"
+STAGE 18 "Tree line"
+STAGE 26 "Frost tips"
+STAGE 34 "Draw crowns"
+STAGE 11 "Bent reeds"
+STAGE 19 "Understory"
+STAGE 27 "Dry grass"
+STAGE 4 "Storm front"
+STAGE 12 "Overcast sun"
+STAGE 20 "Cold fill"
+STAGE 28 "Canal surface"
+STAGE 36 "Air and halos"
+STAGE 256 "Pines"
+STAGE 257 "Clearing"
+STAGE 258 "Verge"
+STAGE 259 "Line"
+STAGE 260 "Crossing"
+STAGE 261 "Steel"
+STAGE 262 "Inlet"
+STAGE 263 "Flood"
+STAGE 264 "Shaft"
+STAGE 265 "Signal"

@@ -1,0 +1,542 @@
+STRATA11 90000 0
+1 0 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 0 1 0.5 1
+5 1 1 0.5 1
+5 2 1 0.5 1
+1 0 0.18 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 3 1 0.5 1
+5 4 1 0.5 1
+5 5 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 6 1 0.5 1
+5 7 1 0.5 1
+5 8 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 9 1 0.5 1
+5 10 1 0.5 1
+0 0 1 0.5 1
+0 "" 12 0 0  1 0 0 0 0 0 0 0 "// @help Thirty-two release lanes surround a recessed bowl. The second ring is a static skyline. All dimensions are in metres.
+float2 radial(float a) {
+    return float2(-sin(a), cos(a));
+}
+
+float lane(int i) {
+    return i < 32 ? i * PI / 16 : (i - 31.5) * PI / 24;
+}
+
+float radiusAt(int i) {
+    return i == 0 ? 23 : i < 32 ? 21.7 + 6 * hash(i * 3 + 74) : 33 + 11 * hash(i + 209);
+}
+
+float deck(int i) {
+    return i == 0 ? 2.65 : i % 4 == 1 ? 0 : .45 + (i < 32 ? 3.2 : 5.7) * hash(i * 17 + 2);
+}
+
+float releaseAt(int i) {
+    return i == 0 ? 39 : 17.2 + 1.49 * ((i * 13) % 31);
+}
+
+float openAt(int i) {
+    return i == 0   ? smoothstep(2, 12.4, time)
+           : i < 32 ? smoothstep(-3, -.17, time - releaseAt(i))
+                    : 0;
+}
+float3 site(int i) {
+    float2 q = radial(lane(i)) * radiusAt(i);
+    return float3(q.x, deck(i), q.y);
+}
+
+float slope(float d) {
+    return 1 - smoothstep(1.44, 7.44, d);
+}
+
+float bowl(float r) {
+    return -2.95 * (1 - smoothstep(5.2, 9.3, r));
+}
+float3 routeZero(float t) {
+    float r = 23 - 9.48 * smoothstep(39, 51, t) - 4.21 * smoothstep(58, 69, t) -
+              9.31 * smoothstep(68, 84, t);
+    float a = 3.84 * smoothstep(47.7, 83, t);
+    float2 q = radial(a) * r;
+    return float3(q.x, .95 + 2.65 * slope(23 - r) + bowl(r), q.y);
+}
+float3 pigment(int i) {
+    int j = (i * 7 + i / 11) % 9;
+    return i == 0   ? float3(.009, .013, .018)
+           : j == 0 ? float3(.88, .054, .009)
+           : j == 1 ? float3(.012, .29, .86)
+           : j == 2 ? float3(.98, .44, .009)
+           : j == 3 ? float3(.018, .58, .48)
+           : j == 4 ? float3(.43, .028, .14)
+           : j == 5 ? float3(.035, .081, .38)
+           : j == 6 ? float3(.83, .19, .02)
+           : j == 7 ? float3(.59, .72, .76)
+                    : float3(.19, .035, .43);
+}
+float3 slab(float2 uv, float3 ext) {
+    float t = uv.x * 4;
+    float2 edge = t < 1   ? float2(2 * t - 1, -1)
+                  : t < 2 ? float2(1, 2 * t - 3)
+                  : t < 3 ? float2(5 - 2 * t, 1)
+                          : float2(-1, 7 - 2 * t);
+    edge *= saturate(min(uv.y, 1 - uv.y) * 4);
+    return float3(edge.x, clamp(uv.y * 4 - 2, -1, 1), edge.y) * ext;
+}
+
+float grain(float2 i) {
+    float3 h = frac(i.xyx * float3(.1031, .103, .0973));
+    h += dot(h, h.yzx + 33.33);
+    return frac((h.x + h.y) * h.z);
+}
+
+float noise2(float2 p) {
+    float2 a = floor(p), f = frac(p);
+    f = f * f * (3 - 2 * f);
+    return lerp(lerp(grain(a), grain(a + float2(1, 0)), f.x),
+                lerp(grain(a + float2(0, 1)), grain(a + 1), f.x), f.y);
+}
+
+float field(float2 p) {
+    float sum = 0;
+    [unroll] for (int j = 0; j < 5; j++) {
+        sum += noise2(p) * (.52 / (1 << j));
+        p = turn(p, 1.07) * 2.09 + 3.1;
+    }
+    return sum;
+}
+float3 sky(float3 d) {
+    float y = saturate(d.y);
+    float3 blue = lerp(float3(.84, 1.07, 1.34), float3(.014, .196, .645),
+                       smoothstep(.0, .42, pow(y, .69)));
+    float2 q = d.xz / (y + .17) * 2.5 + float2(time * .016, 0);
+    float cloud = field(q);
+    float cover = smoothstep(.494, .665, cloud) * smoothstep(.02, .18, y);
+    float3 vapor =
+        lerp(float3(.68, .785, .91), float3(1.92, 1.93, 1.91), smoothstep(.49, .74, cloud));
+    float glow = saturate(dot(d, normalize(float3(-.61, .43, -1))));
+    return lerp(blue, vapor, cover) +
+           float3(1, .86, .63) * (pow(glow, 16) * .39 + pow(glow, 500) * 8);
+}
+float3 eyeRay(float2 uv) {
+    float2 q = (uv * 2 - 1) * float2(rightAspect.w, -1) / forwardLens.w;
+    return normalize(forwardLens.xyz + q.x * rightAspect.xyz + q.y * upFocus.xyz);
+}
+// Test the actual moving aperture, including shadows cast by the black sphere.
+float shaft(float3 p) {
+    float3 sun = normalize(float3(.238, .303, -1));
+    float3 q = p - site(0);
+    float3 hit = q + sun * ((-1.42 - q.z) / sun.z);
+    float gap = openAt(0);
+    float border =
+        min(min(1.11 - abs(hit.x), hit.y), min(2.23 - hit.y, 2.24 * gap - 1.11 - hit.x));
+    float3 toBall = float3(0, .95, 0) - q;
+    float shade = length(toBall - sun * max(0, dot(toBall, sun)));
+    return smoothstep(-.018, .02, border) * smoothstep(.91, .97, shade);
+}"
+8 "" 11 0 0  1 1 1 1 0 0 0 0 "// @params Grade|Guidance|Current|Contact
+// @outputs Haze|Gravity|Flow|Sun|Dust
+// @help The 90 Hz solver integrates downhill speed, steering and rolling resistance. Three contact iterations keep the marbles apart. The heavy lead follows a timed path through the group.
+#define BALLS 96
+struct Body {
+    float4 pr;
+    float4 vi;
+};
+RWStructuredBuffer<Body> trajectory : register(u1);
+StructuredBuffer<Body> states : register(t8);
+float4 marbleAt(uint index) {
+    return states[index].pr;
+}
+Buffer<float2> drive : register(t5);
+groupshared float3 proposed[BALLS];
+Body atBall(uint id) {
+    float u = clamp(time * 90, 0, 8100);
+    uint k = (uint)u * BALLS + id;
+    Body b = states[k];
+    b.pr = lerp(b.pr, states[k + BALLS].pr, frac(u));
+    b.vi = lerp(b.vi, states[k + BALLS].vi, frac(u));
+    return b;
+}
+
+[numthreads(BALLS, 1, 1)]
+void solveCS(uint id : SV_GroupIndex) {
+    uint start = (uint)passData.x;
+    float2 axis = radial(lane(id));
+    float base = radiusAt(id), high = deck(id);
+    float size = id == 0 ? .95 : id < 32 ? .901 : .505 + .186 * hash(id + 345);
+    float seed = hash(491 + id);
+    Body b;
+    // Seed the first frame or continue from the last recorded state.
+    if (!start) {
+        float2 init = id < 32
+                          ? axis * base
+                          : radial(2.399963 * (id - 32)) * sqrt(float(id - 32) + .5) * .906;
+        b.pr = float4(init.x, size + (id < 32 ? high : bowl(length(init))), init.y, size);
+        b.vi = 0;
+        trajectory[id] = b;
+    } else
+        b = trajectory[start * BALLS + id];
+    float2 x = b.pr.xz, v = b.vi.xz;
+    float spin = b.vi.w;
+    [loop] for (uint j = start + 1; j <= (uint)passData.y; j++) {
+        float t = j / 90., age = t - releaseAt(id);
+        float2 old = x;
+        float r = max(.001, length(x));
+        float2 dir = x / r, tangent = float2(-dir.y, dir.x);
+        float dist = base - r;
+        bool freeBall = id >= 32 || age > 0;
+        float3 lead = routeZero(t);
+        if (id == 0)
+            x = lead.xz;
+        else if (freeBall) {
+            float k = saturate((dist - 1.44) / 6);
+            float slopeG = high * k * (1 - k);
+            float2 accel = -dir * (1.22 + 5.25 * slopeG * drive[j].x * pbdParams.x);
+            float spinIn = smoothstep(7.1, 10.2, dist);
+            accel += tangent * spinIn * (1.1 + seed * .61) * pbdParams.y;
+            float resistance = .39 + .174 * length(v);
+            float flow = saturate((9.2 - r) / 1.8);
+            float2 stream = tangent * (.82 + .44 * sin(1.64 * t + dir.y * 3 + seed * 3)) *
+                            drive[j].y * pbdParams.z;
+            stream += dir * (.61 * sin(t * 1.35 + r * 2 + seed) - .15 -
+                             .95 * smoothstep(6.6, 8.65, r));
+            accel = lerp(accel - resistance * v, (stream - v) * 1.3, flow);
+            if (r > 9 && r < 15) {
+                float2 local = turn(x, -.63);
+                float2 rock =
+                    turn(abs(local.x) > abs(local.y) ? float2(sign(local.x) * 11.48, 0)
+                                                     : float2(0, sign(local.y) * 11.48),
+                         .63);
+                float2 off = x - rock;
+                accel += tangent * (1 - smoothstep(1.7, 3.55, length(off))) * 4.3;
+            }
+            if (t > 66) {
+                float2 away = x - lead.xz;
+                accel += away / max(.1, length(away)) *
+                         (1 - smoothstep(1.65, 3.05, length(away))) * 2.7;
+            }
+            v += accel / 90;
+            x += v / 90;
+        }
+        [loop] for (int n = 0; n < 3; n++) {
+            proposed[id] = float3(x, size);
+            GroupMemoryBarrierWithGroupSync();
+            if (freeBall && id != 0) {
+                float2 shift = 0;
+                [loop] for (int m = 0; m < BALLS; m++) {
+                    float3 other = proposed[m];
+                    float2 d = x - other.xy;
+                    float gap = size + other.z;
+                    float rr = dot(d, d);
+                    if (m != id && rr < gap * gap)
+                        shift += d * (gap * rsqrt(max(.0000001, rr)) - 1) * (m == 0 ? 1 : .5);
+                }
+                x += shift * min(.98, .86 * pbdParams.w);
+                float2 local = turn(x, -.63);
+                float2 rock =
+                    turn(abs(local.x) > abs(local.y) ? float2(sign(local.x) * 11.48, 0)
+                                                     : float2(0, sign(local.y) * 11.48),
+                         .63);
+                float2 sep = x - rock;
+                x += sep * max(0, (size + .69) / max(.001, length(sep)) - 1);
+                if (id >= 32)
+                    x *= min(1, 8.64 / max(.001, length(x)));
+            }
+            GroupMemoryBarrierWithGroupSync();
+        }
+        v = (x - old) * 90;
+        v *= min(1, 4.7 / max(.01, length(v)));
+        spin += length(x - old) / size;
+        r = length(x);
+        float y = size + bowl(r) + (id < 32 ? high * slope(base - r) : 0);
+        y += .091 * sin(t * 2.35 + 1.38 * r + seed * 2) * (1 - smoothstep(5, 8.6, r));
+        b.pr = float4(x.x, id == 0 ? lead.y : y, x.y, size);
+        b.vi = float4(v.x, 0, v.y, spin);
+        // Keep both float4 channels for scrubbing and interpolation.
+        trajectory[j * BALLS + id] = b;
+    }
+}"
+16 "" 12 0 0  1 0 0 0 0 0 0 0 "float4 marbleAt(uint index);
+// @help Trace the nearest reflected marble. The white plane and ball coating both use the same positions as the contact solver.
+float3 reflectBalls(float3 p, float3 ray, float3 background, int skip, int count) {
+    float best = 80;
+    int hit = -1;
+    float3 normal = 0;
+    uint frameIndex = (uint)clamp(time * 90, 0, 8100) * 96;
+    [loop] for (int j = 0; j < count; j++) {
+        float4 b = marbleAt(frameIndex + j);
+        float3 v = b.xyz - p;
+        float h = dot(v, ray), d = b.w * b.w - dot(v, v) + h * h;
+        if (j != skip && h > 0 && d > 0) {
+            float z = h - sqrt(d);
+            if (z > .004 && z < best) {
+                best = z;
+                hit = j;
+                normal = (ray * z - v) / b.w;
+            }
+        }
+    }
+    if (hit < 0)
+        return background;
+    return pigment(hit) * (.21 + .74 * saturate(normal.y + .25)) +
+           .18 * pow(1 - saturate(dot(-ray, normal)), 3);
+}"
+1 "" 1 8 0  1 0 0 0 0 0 0 0 "// @flat
+// @help Square cut panels, sliding shutter, cast plinth and reveal stripe. The shutter retracts into the right jamb.
+int gateId = id / 8, partId = id % 8;
+float3 d = partId < 2    ? float3(.091, 1.21, 2.025)
+           : partId == 2 ? float3(1.13, .089, 2.025)
+           : partId == 3 ? float3(1.13, 1.12, .088)
+           : partId == 4 ? float3(max(.0001, 1.126 * (1 - openAt(gateId))), 1.115, .057)
+           : partId == 5 ? float3(1.28, max(.001, .5 * deck(gateId)), 2.025)
+           : partId == 6 ? float3(.032, 1.12, .012)
+                         : float3(.012, .036, 2.02);
+return slab(uv, d);"
+9 "" 2 640 0  1 0 0 0 0 0 0 0 "// @help Warm oxide identifies the lead housing. Other doors borrow their coating from the sphere behind them.
+int gateId = id / 8, partId = id % 8;
+float3 off = partId < 2    ? float3(partId == 0 ? -1.218 : 1.218, 1.21, .585)
+             : partId == 2 ? float3(0, 2.329, .585)
+             : partId == 3 ? float3(0, 1.12, 2.507)
+             : partId == 4 ? float3(1.126 * openAt(gateId), 1.115, -1.395)
+             : partId == 5 ? float3(0, -.5 * deck(gateId), .585)
+             : partId == 6 ? float3(-1.178, 1.12, -1.444)
+                           : float3(1.311, .23, .585);
+item.angle = lane(gateId);
+off.xz = turn(off.xz, item.angle);
+item.pos = site(gateId) + off;
+if ((partId == 4 && openAt(gateId) > .9999) || (partId == 5 && deck(gateId) == 0))
+    item.size = 0;
+float3 accent = gateId == 0 ? float3(.92, .165, .018) : pigment(gateId);
+item.color = partId == 4 || partId >= 6 ? accent
+             : partId == 5              ? float3(.46, .51, .55)
+             : gateId == 0              ? float3(.15, .168, .192)
+                                        : float3(.77, .804, .84);"
+17 "" 4 0 0  1 0 0 0 0 0 0 0 "// @help A dark interior catches the stripe of sunlight as the shutter opens.
+float rough = grain(floor(float2(p.x + p.z, p.y + p.z) * 172));
+float3 c = color * (.89 + .14 * rough);
+if (id < 8 && time < 15) {
+    float gap = openAt(0);
+    float sun = shaft(p + n * .02);
+    return c * (.033 + .21 * gap + sun * 2.35) + float3(.003, .006, .009);
+}
+return c * directLighting(p + n * .067, n) / directLighting(p, n) +
+       .31 * pow(saturate(dot(reflect(-v, n), normalize(float3(-.61, .43, -1)))), 33);"
+25 "" 5 0 0  1 0 0 0 0 0 0 0 ""
+2 "" 1 48 0  1 0 0 0 0 0 0 0 "// @flat
+// @help The lane surface uses the same smooth grade as the solver. Four short concrete bollards deflect the streams.
+if (id >= 32)
+    return float3(.68 * sin(2 * PI * uv.x), uv.y * 1.14, .68 * cos(2 * PI * uv.x)) *
+           float3(saturate(min(uv.y, 1 - uv.y) * 48), 1, saturate(min(uv.y, 1 - uv.y) * 48));
+float3 q = slab(uv, float3(1.275, .5, 3));
+float d = 4.44 + q.z;
+return float3(q.x, (q.y + .5) * deck(id) * slope(d) - .002, -d);"
+10 "" 2 36 0  1 0 0 0 0 0 0 0 "// @help Position each incline below its matching gate. The last instances form the round obstacles.
+if (id < 32) {
+    item.pos = site(id);
+    item.pos.y = 0;
+    item.angle = lane(id);
+    if (deck(id) == 0)
+        item.size = 0;
+} else {
+    float2 center = radial(.63 + (id - 32) * PI * .5) * 11.48;
+    item.pos = float3(center.x, 0, center.y);
+}"
+18 "" 4 0 0  1 0 0 0 0 0 0 0 "// @help Use world position to mark the outside edges of each lane while keeping the surface grain fixed.
+float fleck = grain(floor((p.xz + p.y) * 79));
+if (id >= 32)
+    return lerp(float3(.14, .16, .18), float3(1, .31, .035), step(.88, p.y));
+float x = abs(dot(p.xz, radial(lane(id) + PI * .5)));
+return directLighting(p + n * .07, n) / directLighting(p, n) *
+       (x > 1.17 && n.y > .2 ? float3(.74, .32, .053) : float3(.69, .72, .74)) *
+       (.92 + .1 * fleck);"
+26 "" 5 0 0  1 0 0 0 0 0 0 0 ""
+3 "" 1 80 0  1 0 0 0 0 0 0 0 "return sphere(uv);"
+11 "" 2 96 0  1 0 0 0 0 0 0 0 "// @help Read interpolated fixed-step positions. Rotation accumulates from actual travel distance.
+Body b = atBall(id);
+item.pos = b.pr.xyz;
+item.size = b.pr.w;
+item.color = pigment(id);"
+19 "" 4 0 0  1 0 0 0 0 0 0 0 "// @help Polished lacquer over a tinted metal base. The moving horizon, nearby spheres and interior aperture appear in the surface.
+float3 ray = reflect(-v, n);
+float fres = pow(1 - saturate(dot(v, n)), 4);
+float3 sun = normalize(float3(-.61, .43, -1));
+float gleam = pow(saturate(dot(ray, sun)), 260);
+float3 env = lerp(float3(.19, .213, .237), sky(ray), smoothstep(-.03, .026, ray.y));
+if (id == 0 && time < 43) {
+    float3 q = p - site(0);
+    float3 wall = q + ray * ((-1.42 - q.z) / min(-.0001, ray.z));
+    float visible = step(-1.11, wall.x) * step(wall.x, 2.24 * openAt(0) - 1.11) *
+                    step(0, wall.y) * step(wall.y, 2.23) * step(ray.z, 0);
+    float rim = pow(saturate(ray.y), 12) * .045 + pow(abs(ray.x), 49) * .026;
+    float top = smoothstep(.71, .74, ray.y) * (1 - smoothstep(.765, .79, ray.y)) *
+                (1 - smoothstep(.35, .38, abs(ray.x)));
+    float seamLight = pow(saturate(-ray.x * .959 + ray.z * .28), 88);
+    float3 interior = float3(.016, .022, .03) + rim * 2 +
+                      float3(.57, .77, 1.05) * top * (.19 + openAt(0) * .47) +
+                      float3(1, .51, .19) * seamLight * (.32 + openAt(0) * 4.5);
+    interior += float3(.95, .74, .56) * smoothstep(.34, .91, -ray.x) * openAt(0) * .62;
+    float3 aperture = env + float3(.058, .034, .013);
+    env = lerp(lerp(interior, aperture, visible), env, smoothstep(40.9, 43, time));
+    gleam *= visible;
+}
+if (time > 14.9)
+    env = reflectBalls(p, ray, env, id, length(p.xz) < 11 ? 96 : 32);
+float a = atBall(id).vi.w;
+float3 local = n;
+local.xz = turn(local.xz, -lane(id));
+local.yz = turn(local.yz, a);
+float polish = .91 + .09 * noise2(local.xy * 7 + local.z * 5);
+float3 base = color * (.29 + .48 * saturate(n.y) + .54 * saturate(dot(n, sun)));
+float3 c = base * polish + env * (.083 + color * .19 + .52 * fres) + gleam * 3;
+if (id == 0) {
+    float silhouette = pow(1 - saturate(dot(v, n)), 2.3);
+    float exposure = lerp(.221, .059, smoothstep(13, 15, time));
+    c = color * .39 + env * (exposure + .38 * fres) * polish + gleam * 2.6;
+    float scuff = (1 - smoothstep(.002, .012, abs(local.y - .31))) *
+                  smoothstep(.35, .76, noise2(local.xz * 12));
+    c += scuff * .035;
+    if (time < 15)
+        c += float3(.73, .7, .61) * silhouette *
+             (.04 + 2.01 * openAt(0) * saturate(n.x + .43 * n.y));
+}
+float3 lit = directLighting(p, n);
+return c * (.54 + .46 * lit) / max(.14, lit);"
+27 "" 5 0 0  1 0 0 0 0 0 0 0 ""
+4 "" 1 64 0  1 0 0 0 0 0 0 0 "// @help Continuous porcelain apron and curved sink. Extra radial samples follow the concave edge.
+float a = (id + uv.x) * PI / 4;
+float r = uv.y < .5 ? uv.y * 20 : 10 + (uv.y - .5) * 156;
+float2 xz = radial(a) * r;
+return float3(xz.x, bowl(r), xz.y);"
+12 "" 2 8 0  1 0 0 0 0 0 0 0 ""
+20 "" 4 0 0  1 0 0 0 0 0 0 0 "// @help Shallow water collects in irregular patches. Reflected balls and the cloud layer follow the viewing angle.
+float r = length(p.xz);
+float2 q = p.xz;
+float wet =
+    smoothstep(.537, .568, field(q * .29) + .046 * noise2(q * 3.2)) * smoothstep(9.2, 9.7, r);
+float fleck = grain(floor(q * 154));
+float3 c = float3(.73, .755, .8) * (.954 + .062 * fleck);
+float seam = min(abs(frac(q.x * .142857) - .5), abs(frac(q.y * .142857) - .5));
+c *= 1 - .14 * (1 - smoothstep(.00045, .0016, seam));
+float edge = 1 - smoothstep(.025, .056, abs(r - 9.48));
+c = lerp(c, float3(.087, .15, .19), edge);
+c *= .46 + .54 * smoothstep(5, 9.3, r);
+float3 light = directLighting(p, n);
+if (wet > .01) {
+    float3 ray = reflect(
+        -v, normalize(n + .003 * float3(sin(q.y * 11 + time), 0, cos(q.x * 9 - time))));
+    float3 refl = reflectBalls(p, ray, sky(ray), -1, 32);
+    c = lerp(c, .16 * c + refl * (.36 + .56 * pow(1 - saturate(dot(v, n)), 3)) / light, wet);
+}
+return c * directLighting(p + n * .09, n) / light;"
+28 "" 5 0 0  1 0 0 0 0 0 0 0 ""
+5 "" 1 4 0  1 0 0 0 0 0 0 0 "// @help Individual airborne grains pick up the moving shaft of light.
+return sphere(uv);"
+13 "" 2 2400 0  1 1 0 0 0 0 0 0 "// @params Dust size|Drift
+// @help Scatter small grains in the moving beam. Drift controls the speed and Dust size changes their footprint.
+float3 seed = float3(hash(id * 7), hash(id * 5 + 13), hash(id * 13 + 1));
+float3 q =
+    frac(seed + time * k.y * float3(.017, .032, .011) + .031 * sin(time * .8 + seed * 46));
+item.pos = site(0) + float3((q.x - .5) * 2.21, q.y * 2.23, q.z * 3.84 - 1.42);
+item.size = time < 15 ? (.0007 + .0018 * seed.y) * k.x *
+                            smoothstep(.26, .79, distance(item.pos, eyeTime.xyz))
+                      : 0;
+item.color = (.001 + .046 * openAt(0) + shaft(item.pos) * 3.81) * float3(1, .79, .53);"
+21 "" 4 0 0  1 0 0 0 0 0 0 0 "return color / max(.14, directLighting(p, n));"
+29 "" 5 0 0  1 0 0 0 0 0 0 0 ""
+6 "" 6 0 0  1 0 0 0 0 0 0 0 "return sky(eyeRay(uv));"
+14 "" 25 60 0  -31 21 1.33 .96 1 .905 .77 1.5 ""
+22 "" 25 60 0  124 61 .53 0 .53 .744 1 1 ""
+30 "" 26 0 0  .81 1.4 1.2 2 0 0 0 0 ""
+38 "" 27 64 0  1 .16 .55 .31 0 0 0 0 "// @params Scatter|Mist|Forward|Dust
+// @help Integrate sunlight only where the viewing ray crosses the open shutter beam. The exterior gets a light blue distance falloff.
+float z = inputFrame.SampleLevel(linearClamp, uv, 0).w;
+float3 ray = eyeRay(uv);
+if (time < 15) {
+    float len = min(4.3, z / max(.1, dot(ray, forwardLens.xyz)));
+    float light = 0;
+    float jitter = grain(floor(uv * float2(1280, 720)));
+    [loop] for (int j = 0; j < (int)passData.y; j++) {
+        float3 p = eyeTime.xyz + ray * ((j + jitter) * len / passData.y);
+        light +=
+            shaft(p) * step(21.57, p.z) * (1 + k.w * sin(6 * p.x + 2 * p.z + time * .52));
+    }
+    return color + float3(1, .765, .49) * light * (len / passData.y) * .4 * k.x *
+                       (1 + k.z * pow(saturate(dot(ray, suns[0].dir.xyz)), 8));
+}
+
+float haze = smoothstep(15, 76, z) * .39 * k.y * (1 - smoothstep(.02, .23, ray.y));
+return lerp(color, float3(.72, .862, 1.05), haze);"
+256 "" 9 0 0 2 2.14 3.49 0.74 1.19 -0.0 3.6 23.0 0 ""
+257 "" 9 7000 0 2 2.16 3.57 0.72 1.18 -0.0 3.6 23.0 0 ""
+258 "" 9 14999 0 0 2.22 3.35 0.61 1.25 -0.0 3.6 23.0 0 ""
+259 "" 9 15000 0 2 18 1.9 -1.7 1.52 -18 3.66 -10 0 ""
+260 "" 9 20000 0 2 16 2.33 -1.98 1.63 -16 3.43 -16 0 ""
+261 "" 9 25999 0 0 15 2.98 0.72 1.73 -7 3.3 -20 0 ""
+262 "" 9 26000 0 2 14.4 4.76 -0.55 2.1 21 2.1 -8.7 0 ""
+263 "" 9 30000 0 2 12.5 4.34 -0.29 2.24 19 1.85 -7.95 0 ""
+264 "" 9 34999 0 0 10.6 3.64 1.32 2.38 14 1.32 -5.4 0 ""
+265 "" 9 35000 0 2 10 -0.83 1.67 2.04 -0.0 3.6 23.0 0 ""
+266 "" 9 39000 0 2 7.44 -0.33 0.48 2.32 -0.0 3.6 23.0 0 ""
+267 "" 9 43000 0 2 6.79 0.23 0.49 2.48 -0.0 3.39711 20.54222 0 ""
+268 "" 9 46000 0 2 7 0.98 1.21 2.53 -0.0 1.37704 17.08597 0 ""
+269 "" 9 49000 0 2 7 1.6 1.67 2.38 -0.21674 0.95 14.22057 0 ""
+270 "" 9 51999 0 0 6.85 2.11 2.08 2.33 -2.11376 0.95 13.35374 0 ""
+271 "" 9 52000 0 2 30 1.4 22 1.64 0 1.05 0 0 ""
+272 "" 9 59000 0 2 24 2.1 36 1.62 0 0.4 0 0 ""
+273 "" 9 65000 0 2 10 2.9 39 1.56 0 0 0 0 ""
+274 "" 9 70999 0 0 13 3.6 27 1.86 0 0 0 0 ""
+275 "" 9 71000 0 2 12 3.92 12 2.09 0 -1.23 0 0 ""
+276 "" 9 75000 0 2 10 4.56 11.8 2.36 0 -1.4 0 0 ""
+277 "" 9 79000 0 2 8.5 5.1 10 2.51 0 -1.77 0 0 ""
+278 "" 9 83000 0 2 6.23 5.55 8.2 2.66 0 -1.89 0 0 ""
+279 "" 9 89999 0 0 2.5 6.34 6.61 2.74 0 -1.98 0 0 ""
+-1
+0.31 11 1 1.14 0.19 .95 .62 .73 .19 .24 .39 .08 1 1.04 .18 1 1 0 .17 .003 .07 .18 0 .438 12 2 1 .31
+0
+STAGE 0 "Site layout"
+STAGE 8 "Ball contacts"
+STAGE 16 "Reflections"
+STAGE 1 "Box panels"
+STAGE 9 "Shutters"
+STAGE 17 "Concrete"
+STAGE 25 "Draw gates"
+STAGE 2 "Ramp mesh"
+STAGE 10 "Place ramps"
+STAGE 18 "Ramp finish"
+STAGE 26 "Draw ramps"
+STAGE 3 "Ball mesh"
+STAGE 11 "Read motion"
+STAGE 19 "Lacquer"
+STAGE 27 "Draw balls"
+STAGE 4 "Basin profile"
+STAGE 12 "Floor sectors"
+STAGE 20 "Puddles"
+STAGE 28 "Draw floor"
+STAGE 5 "Dust grain"
+STAGE 13 "Drifting dust"
+STAGE 21 "Scattering"
+STAGE 29 "Draw dust"
+STAGE 6 "Cloud layer"
+STAGE 14 "Sunlight"
+STAGE 22 "Sky fill"
+STAGE 30 "Light bounce"
+STAGE 38 "Door shafts"

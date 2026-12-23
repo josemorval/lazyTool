@@ -1,0 +1,72 @@
+STRATA11 12000 0
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 "" 6 0 0 0 0 0 0 0 0 0 0 "// @help A moving light source with enough range to feed two independent blooms.
+float2 q = (uv - .5) * float2(1.78, 1);
+float a = atan2(q.y, q.x);
+float r = length(q);
+float wave = .23 + .036 * sin(6 * a + time * 2) + .02 * sin(11 * a - time);
+float bands = pow(.5 + .5 * cos((r - wave) * 230), 14);
+float3 tint = lerp(float3(1, .17, .025), float3(.025, .25, 1), .5 + .5 * sin(a + time));
+return tint * (bands * exp(-16 * abs(r - wave)) * 4 + 18 * exp(-900 * abs(r - wave)));"
+2 "" 38 0 0 2 6 0.22 0.85 0 0 0 0 ""
+10 "" 36 0 0 0 0 0 0 0 0 0 0 ""
+18 "" 29 0 0 0.9 0.7 0.5 0.9 0 0 0 0 ""
+26 "haloLayer" 20 0 0 0 0 0 0 0 0 0 0 ""
+5 "" 38 0 0 2 6 1 0.46 0 0 0 0 ""
+13 "" 36 0 0 0 0 0 0 0 0 0 0 ""
+21 "" 8 0 0 1 0.02 0 0 0 0 0 0 "// @params Speed|Feather
+// @help The left branch writes an HDR image. Compare against the unprocessed scene.
+float3 glow = tex_haloLayer.SampleLevel(linearClamp, uv, 0).rgb;
+float edge = .5 + .4 * sin(time * k.x);
+return lerp(glow, color, smoothstep(edge - k.y, edge + k.y, uv.x));"
+37 "" 31 0 0 1 1 0.18 1 0 0 0 0 ""
+45 "" 37 0 0 0 0 0 0 0 0 0 0 ""
+-1
+0 0 1 1 .37 .83 .52 .72 0 0 0 .28 0 1 .18 1 1 0 .21 .008 .13 0 0 .5 0 1 0 0
+0
+STAGE 0 "Luminous tide"
+STAGE 2 "Light study"
+STAGE 10 "Resolved input"
+STAGE 18 "Wide glow"
+STAGE 26 "Save glow"
+STAGE 5 "Composite"
+STAGE 13 "Clean source"
+STAGE 21 "Wipe"
+STAGE 37 "ACES"
+STAGE 45 "Final"
+POSTSTACK

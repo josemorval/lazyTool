@@ -1,0 +1,179 @@
+STRATA11 24000 0
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 "" 12 0 0 0 0 0 0 0 0 0 0 "// Cubed-sphere: unique vertices, including all shared face seams.
+#define DG_N 20
+#define DG_A (DG_N+1)
+#define DG_Z (2*DG_A*DG_A)
+#define DG_Y (2*DG_A*(DG_N-1))
+#define DG_COUNT (6*DG_N*DG_N+2)
+int3 dgCoord(uint id) {
+    if(id<DG_Z) { int side=id/(DG_A*DG_A); int q=id%(DG_A*DG_A); return int3(q%DG_A,q/DG_A,side*DG_N); }
+    id-=DG_Z;
+    if(id<DG_Y) { int side=id/(DG_A*(DG_N-1)); int q=id%(DG_A*(DG_N-1)); return int3(q%DG_A,side*DG_N,1+q/DG_A); }
+    id-=DG_Y;
+    int side=id/((DG_N-1)*(DG_N-1)); int q=id%((DG_N-1)*(DG_N-1));
+    return int3(side*DG_N,1+q%(DG_N-1),1+q/(DG_N-1));
+}
+uint dgId(int3 c) {
+    if(c.z==0||c.z==DG_N) return (c.z==DG_N?DG_A*DG_A:0)+c.y*DG_A+c.x;
+    if(c.y==0||c.y==DG_N) return DG_Z+(c.y==DG_N?DG_A*(DG_N-1):0)+(c.z-1)*DG_A+c.x;
+    return DG_Z+DG_Y+(c.x==DG_N?(DG_N-1)*(DG_N-1):0)+(c.z-1)*(DG_N-1)+c.y-1;
+}
+bool dgBoundary(int3 c) {
+    return all(c>=0)&&all(c<=DG_N)&&(any(c==0)||any(c==DG_N));
+}
+float3 dgRest(int3 c) {
+    float3 q=2.0*float3(c)/DG_N-1.0, s=q*q;
+    return 1.15*q*sqrt(max(0.0,1.0-.5*(s.yzx+s.zxy)+s.yzx*s.zxy/3.0));
+}
+float dgRate(float3 p) {
+    float3 q=p/1.15;
+    return .72+.28*sin(5.5*q.x+2.7*q.z)*sin(4.2*q.y-2.0*q.x)+.15*sin(8.0*q.z+3.0*q.y);
+}
+int3 dgFace(uint face,int u,int v) {
+    int side=(face%2u)*DG_N;
+    if(face<2u) return int3(u,v,side);
+    if(face<4u) return int3(u,side,v);
+    return int3(side,u,v);
+}
+// Extend the sampling stencil onto the neighboring face at an edge.
+float3 dgFetch(uint face,int u,int v) {
+    int uc=clamp(u,0,DG_N), vc=clamp(v,0,DG_N);
+    int3 c=dgFace(face,uc,vc);
+    if((u==uc)!=(v==vc)) {
+        int d=abs(u-uc)+abs(v-vc);
+        int s=(face%2u)?DG_N-d:d;
+        if(face<2u)c.z=s; else if(face<4u)c.y=s; else c.x=s;
+    }
+    return buf_growth[dgId(c)].pos;
+}
+float3 dgCubic(float3 a,float3 b,float3 c,float3 d,float t) {
+    return b+.5*t*(c-a+t*(2*a-5*b+4*c-d+t*(3*(b-c)+d-a)));
+}
+float3 dgRow(uint face,int u,int v,float t) {
+    return dgCubic(dgFetch(face,u-1,v),dgFetch(face,u,v),dgFetch(face,u+1,v),dgFetch(face,u+2,v),t);
+}
+float3 dgSurface(uint face,float2 uv) {
+    float2 q=uv*DG_N; int2 b=(int2)floor(q); float2 f=q-float2(b);
+    return dgCubic(dgRow(face,b.x,b.y-1,f.x),dgRow(face,b.x,b.y,f.x),dgRow(face,b.x,b.y+1,f.x),dgRow(face,b.x,b.y+2,f.x),f.y);
+}"
+1 "" 1 60 0 0 0 0 0 0 0 0 0 "// @help Six connected patches, bicubic interpolation from the simulated vertices.
+return dgSurface(id,uv);"
+2 "" 6 0 0 0 0 0 0 0 0 0 0 "return float3(0,0,0);"
+8 "" 17 2402 0 1.65 14 2.0 12 0 0 0 0 "// @params Growth|Spring|Repulsion|Containment
+// @help Grow rest lengths over time. Springs, nonlocal vertex repulsion and soft radial confinement produce buckling. Play from zero.
+int3 c=dgCoord(id); float3 rest=dgRest(c);
+if(reset) {
+    float3 q=rest/1.15;
+    float seed=sin(10*q.x+2*q.y)*sin(8*q.y+3*q.z)*sin(9*q.z+q.x);
+    item.pos=rest*(1+.012*seed); item.size=1; item.color=0; item.angle=0;
+} else {
+    float3 p=item.pos, force=0, mean=0; float weights=0;
+    float growth=smoothstep(.35,16.0,time)*max(0,k.x);
+    [loop] for(int z=-1;z<=1;z++) [loop] for(int y=-1;y<=1;y++) [loop] for(int x=-1;x<=1;x++) {
+        int3 offset=int3(x,y,z), n=c+offset;
+        int m=abs(x)+abs(y)+abs(z);
+        if(m>0&&m<=2&&dgBoundary(n)) {
+            // Edges and diagonals must share at least one original cube face.
+            if(any((c==n)&&((c==0)||(c==DG_N)))) {
+                float3 nr=dgRest(n), d=source[dgId(n)].pos-p;
+                float len=max(.00001,length(d));
+                float goal=length(nr-rest)*(1+growth*.5*(dgRate(rest)+dgRate(nr)));
+                float w=m==1?1.0:.55;
+                force+=w*(len-goal)*d/len*max(0,k.y);
+                mean+=w*source[dgId(n)].pos; weights+=w;
+            }
+        }
+    }
+    // Repel nearby vertices from every face, not just mesh neighbours.
+    float cutoff=.115;
+    [loop] for(uint j=0;j<count;j++) if(j!=id) {
+        float3 d=p-source[j].pos; float d2=dot(d,d);
+        if(d2<cutoff*cutoff&&d2>1e-10) {
+            float r=sqrt(d2);
+            force+=max(0,k.z)*pow(1-r/cutoff,2)*d/r;
+        }
+    }
+    if(weights>0) force+=.65*(mean/weights-p);
+    float r=max(.001,length(p));
+    float envelope=1.16+.30*smoothstep(0,16,time);
+    force-=max(0,k.w)*max(0,r-envelope)*p/r;
+    force+=5*max(0,.52-r)*p/r;
+    // Very small radial imperfection breaks the symmetric equilibrium.
+    float3 q=rest/1.15;
+    force+=.045*growth*sin(9*q.x+3*q.z)*sin(7*q.y-2*q.x)*p/r;
+    float h=min(max(dt,0.0),.033);
+    float f=max(.001,length(force));
+    item.pos=p+h*force*min(1.0,2.0/f);
+    item.size=1; item.color=0; item.angle=0;
+}"
+9 "" 2 6 0 0 0 0 0 0 0 0 0 "item.pos=0; item.size=1; item.color=1; item.angle=0;"
+10 "" 25 5 0 -42 48 1.35 0.85 1 0.94 0.85 1.2 ""
+16 "growth" 14 0 0 0 0 0 0 0 0 0 0 ""
+17 "" 4 0 0 1.3 0.65 0.45 1 0 0 0 0 "// @params Brightness|Rim|Micrograin|Cavity
+float3 key=normalize(float3(-.5,.75,-.4));
+float3 rim=normalize(float3(.65,.2,.7));
+float ndl=saturate(dot(n,key));
+float back=saturate(dot(n,rim));
+float fres=pow(1-saturate(dot(n,v)),3);
+float gr=.5+.5*sin(p.x*105+sin(p.y*91))*sin(p.z*92+sin(p.x*78));
+float r=length(p);
+float cavity=lerp(1.0,.38+.62*smoothstep(.72,1.4,r),saturate(k.w));
+float3 ivory=float3(.83,.79,.69)*(1-.13*saturate(k.z)*gr);
+return k.x*ivory*cavity*(.13+.83*ndl)+k.y*(float3(.24,.43,.65)*back+float3(.62,.44,.28)*fres*.45);"
+18 "" 25 5 0 132 25 0.75 0 0.58 0.74 1 1 ""
+25 "" 5 0 0 0 0 0 0 0 0 0 0 ""
+256 "" 9 0 0 2 4.8 -0.25 0.25 1.95 0 0 0 0 ""
+257 "" 9 12000 0 2 4.8 0.42 0.55 1.95 0 0 0 0 ""
+258 "" 9 23900 0 2 4.8 1.1 0.35 1.95 0 0 0 0 ""
+-1
+0 0 1 1 0 0.92 0.55 0.71 0 0 0 0 0 1 0.18 1 1 0 0 0 0 0 0 0.5 0 1 0 0
+0
+STAGE 0 "Shared cubed sphere topology"
+STAGE 1 "Smooth surface patches"
+STAGE 2 "Black background"
+STAGE 8 "Differential growth and relaxation"
+STAGE 9 "Six cube faces"
+STAGE 10 "Key light and self shadows"
+STAGE 16 "Store living vertices"
+STAGE 17 "Ivory and cavity shading"
+STAGE 18 "Cool rim light"
+STAGE 25 "Draw living mesh"
+STAGE 256 "Opening"
+STAGE 257 "Growth"
+STAGE 258 "Folded sculpture"

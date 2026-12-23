@@ -1,0 +1,123 @@
+STRATA11 27350 3
+1 0 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+4 0 0 0.5 1
+2 0 1 0.5 1
+4 1 0 0.5 1
+5 0 1 0.5 1
+5 1 1 0.5 1
+5 2 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 3 1 0.5 1
+5 4 1 0.5 1
+5 5 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 6 1 0.5 1
+5 7 1 0.5 1
+5 8 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 9 1 0.5 1
+5 10 1 0.5 1
+0 0 1 0.5 1
+0 1.63999999 1.72000003
+1 6 2
+1 15.5 3.79999995
+0 "Glow" 22 0 0 1 0 0 0 0 0 0 0 ""
+1 "knot" 15 0 0 0 0 0 0 0 0 0 0 ""
+2 "" 18 8192 0 0.239999995 0.00899999961 0 0 0 0 0 0 "// @params Speed|Size
+// @help Recycle a particle when it leaves the active area. Speed multiplies its displacement per second.
+if (reset) {
+    item.pos = (float3(hash(id), hash(id + 8701), hash(id + 17041)) - .5) * float3(12, 7, 10);
+    item.angle = hash(id + 1234) * 6.28;
+}
+item.pos.xz = turn(item.pos.xz, k.x *dt * .19);
+item.pos.y += dt * k.x * sin(time * .45 + item.angle);
+item.size = k.y * (.25 + hash(id + 511));
+item.color = float3(.28, .38, .48) * pow(hash(id + 1411), 4);"
+8 "" 1 6 0 0 0 0 0 0 0 0 0 "return sphere(uv);"
+9 "Glow" 23 0 0 1 0 0 0 0 0 0 0 ""
+10 "Glow" 23 0 0 1 0 0 0 0 0 0 0 ""
+16 "" 4 0 0 1.34000003 0 0 0 0 0 0 0 "// @params Light
+return k.x * color * (.34 + .5 * saturate(n.y) + pow(1 - saturate(dot(n, v)), 2));"
+24 "" 21 0 0 0 0 0 0 0 0 0 0 ""
+33 "" 17 384 0 3.5 0 0 0 0 0 0 0 "// @params Follow
+// @help Read the matching target from the stored buffer. Follow controls how quickly the previous state approaches it.
+Item goal = buf_knot[id * 64 + 3];
+if (reset)
+    item = goal;
+item.pos = lerp(item.pos, goal.pos, 1 - exp(-dt * k.x));
+item.size = .017;
+item.color = goal.color * 3;"
+34 "direct" 20 0 0 0 0 0 0 0 0 0 0 ""
+40 "spectrum" 19 512 0 1 0 0 0 0 0 0 0 "// @params Intensity
+// @help Generate the color ramp sampled by the emitter. Intensity scales the ramp before it is stored.
+float f = .5 + .5 * sin(6.283 * uv.x);
+return lerp(float3(.025, .25, .49), float3(1, .17, .025), smoothstep(.27, .75, f)) * k.x;"
+41 "" 21 0 0 0 0 0 0 0 0 0 0 ""
+42 "" 8 0 0 0.00200000009 0 0 0 0 0 0 0 "// @params Fringe
+// @help Use the HDR snapshot to displace the color channels near the frame edges. Set Fringe to zero to compare.
+float2 d = uv - .5;
+float red = tex_direct.SampleLevel(linearClamp, uv + d * dot(d, d) * k.x, 0).r;
+return float3(red, color.gb);"
+48 "" 16 24576 0 0.189999998 0.469999999 0.00800000038 0 0 0 0 0 "// @params Drift|Thickness|Grain size
+// @help Convert each linear ID to a point on the moving field. Thickness spreads the stream and Grain size sets the drawn radius.
+// 48 filaments wrapped around a moving trefoil.
+float u = (id % 512) / 512.0, strand = id / 512;
+float a = u * 2 * PI + time * k.x;
+float b = strand * 2.39996 + 4 * a + .24 * time;
+float r = k.y * sqrt(strand / 48.0) * (.62 + .37 * cos(a * 5 - time * .42));
+float f = 3 * a + time * .12;
+float2 ring = turn(float2(1.63 + .69 * cos(f) + r * cos(b), 0), a * 2);
+Item grain;
+grain.pos = float3(ring.x, .74 * sin(f) + r * sin(b), ring.y);
+grain.pos.yz = turn(grain.pos.yz, .55 + .23 * sin(.36 * time));
+grain.pos.xz = turn(grain.pos.xz, .17 * time);
+grain.size = hash(id) < .07 ? 0 : k.z * (.5 + hash(id + 11));
+grain.angle = a;
+grain.color =
+    tex_spectrum.SampleLevel(linearClamp, float2(frac(.47 * a + strand * .014), .5), 0).rgb *
+    (.5 + 2 * pow(hash(id + 32), 5));
+result[id] = grain;"
+56 "knot" 14 0 0 0 0 0 0 0 0 0 0 ""
+64 "" 6 0 0 0 0 0 0 0 0 0 0 "float2 q = uv - .5;
+return float3(.003, .006, .014) + .014 * exp(-dot(q, q) * 11);"
+256 "" 9 0 0 0 5.5 0.119999997 0.330000013 1.98000002 0 0 0 0 ""
+257 "" 9 6100 0 0 3.79999995 0.639999986 1.20000005 2.38000011 0 0 0 0 ""
+258 "" 9 11300 0 0 5.9000001 -0.899999976 -1.70000005 2.1500001 0 0 0 0 ""
+259 "" 9 17200 0 0 4.19999981 -0.540000021 -0.74000001 2.3599999 0 0 0 0 ""
+260 "" 9 22800 0 0 6.6500001 0.289999992 0.25999999 2.1400001 0 0 0 0 ""
+-1
+0.639999986 14 1 1.5 0.680000007 0.430000007 0.419999987 0.769999981 0.360000014 0.150000006 0.550000012 0.109999999 0 1.08000004 0.180000007 0.910000026 1 0 0.419999987 0.0160000008 0.189999998 0.0900000036 0 0.407000005 0 1 0 0
+0
+STAGE 0 "Point pass"
+STAGE 1 "Load targets"
+STAGE 2 "Sparks"
+STAGE 8 "Point mesh"
+STAGE 9 "Draw field"
+STAGE 10 "Draw sparks"
+STAGE 16 "Emission"
+STAGE 24 "Draw dots"
+STAGE 33 "Follow field"
+STAGE 34 "HDR capture"
+STAGE 40 "Palette"
+STAGE 41 "Draw trails"
+STAGE 42 "Lens warp"
+STAGE 48 "Emit targets"
+STAGE 56 "Save targets"
+STAGE 64 "Backdrop"

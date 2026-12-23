@@ -1,0 +1,164 @@
+STRATA11 22000 0
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 "" 12 0 0 1 0 0 0 0 0 0 0 "
+#define FLOW_SAMPLES 65
+#define FLOW_STRIPS 48
+// Curl of a sum of sinusoidal vector potentials.
+float3 flowCurl(float3 q) {
+    float3 a=float3(1.7,2.4,-1.3), b=float3(-2.2,1.3,1.8), c=float3(1.1,-2.8,2.0);
+    return .27*cross(a,float3(.2,.8,.4))*cos(dot(a,q)+.7)
+         + .21*cross(b,float3(.7,-.1,.6))*cos(dot(b,q)+2.1)
+         + .16*cross(c,float3(-.5,.4,.7))*cos(dot(c,q)+4.2);
+}
+float3 flowAxis(uint group) {
+    float y=1-2*((float)group+.5)/6;
+    float a=2.39996323*(float)group+.6;
+    float r=sqrt(max(0.0,1-y*y));
+    return float3(r*cos(a),y,r*sin(a));
+}
+float3 flowWorld(float3 q,uint group) {
+    float3 d=flowAxis(group);
+    float3 e=normalize(cross(float3(0,1,0),d));
+    float3 f=cross(d,e);
+    return q.x*d+q.y*e+q.z*f;
+}
+float3 flowVelocity(float3 p,uint group,float spin,float noiseAmp,float spread) {
+    float2 q=p.xy-float2(.77,.02);
+    float2 swirl=float2(-q.y,q.x)*spin/(.44+dot(q,q));
+    float3 drift=float3(.22,.03,.13+.04*sin((float)group));
+    // Radial bias makes the material expand; the curl term itself is solenoidal.
+    return float3(swirl+spread*q,0)+drift
+        +noiseAmp*flowCurl(p+float3(group*.73,group*.31,group*.49));
+}
+float3 flowSeed(uint strip) {
+    float layer=(float)(strip%8)-3.5;
+    return float3(.40+.055*layer,-.54+.022*layer,.085*layer);
+}
+
+float stripRand(uint x) { return frac(sin((float)x*17.137+3.1)*4358.5453); }
+float stripBirth(uint id) {
+    uint baseId=id%48u, cohort=id/48u;
+    return .1+5.4*cohort+.55*(baseId/8u)+2.4*stripRand(id+17u);
+}
+float stripGrowth(uint id,float speed) {
+    return saturate((time*max(.001,speed)-stripBirth(id))/(1.15+1.6*stripRand(id+91u)));
+}
+float stripStart(uint id) {
+    return .30*(id/48u)+.065*stripRand(id+42u);
+}
+float stripLength(uint id) { return .19+.095*stripRand(id+121u); }
+"
+1 "" 1 32 0 0.170000002 0.0320000015 1 0.649999976 0 0 0 0 "// @params HalfWidth|Ridges|Speed|Fray
+uint pathId=id%48u, group=pathId/8u, cohort=id/48u;
+float layer=(float)(pathId%8u)-3.5;
+float s=2*uv.y-1;
+float grow=stripGrowth(id,k.z);
+float start=stripStart(id);
+float fiber=sin(s*24+layer*.8)+.42*sin(s*51+layer);
+float end=stripLength(id)*(1+.065*k.w*fiber);
+float local=max(0.0,uv.x)*grow;
+float x=clamp(start+local*end,0.0,.9999)*(FLOW_SAMPLES-1);
+uint i=min((uint)x,63u);
+uint base=pathId*FLOW_SAMPLES+i;
+float blend=x-(float)i;
+Item a=buf_flow[base], b=buf_flow[base+1];
+float3 center=lerp(a.pos,b.pos,blend);
+if(grow<=0.0) return center;
+float3 tangent=normalize(lerp(a.color,b.color,blend)+float3(.000001,0,0));
+float3 axis=flowWorld(float3(0,0,1),group);
+float3 side=axis-tangent*dot(axis,tangent);
+if(dot(side,side)<.00001) side=cross(tangent,abs(tangent.y)<.9?float3(0,1,0):float3(1,0,0));
+side=normalize(side);
+float3 normal=normalize(cross(tangent,side));
+float onset=smoothstep(0.0,.13,local);
+float width=k.x*(.72+.28*stripRand(id+77u))*onset*(.85+.15*sin(local*PI));
+float ridge=sin(s*24+layer*.8+2*sin(local*6+group));
+float fine=sin(s*53+layer*2-local*11);
+float corrugation=k.y*(.65*ridge+.35*fine+.42*s*s)*onset;
+// The deposited part is independent of time: only the leading edge advances.
+center+=normal*(.025*(float)cohort+.018*(stripRand(id+52u)-.5))*onset;
+return center+side*(s*width)+normal*corrugation;"
+2 "" 6 0 0 1 0 0 0 0 0 0 0 "return float3(0,0,0);"
+8 "" 16 3120 0 2.79999995 1.29999995 0.300000012 0.159999996 0 0 0 0 "// @params Travel|Vortex|CurlNoise|Expansion
+uint strip=id/FLOW_SAMPLES, sampleIndex=id%FLOW_SAMPLES, group=strip/8;
+float3 p=flowSeed(strip);
+float ds=clamp(k.x,.05,4.0)/(FLOW_SAMPLES-1);
+[loop] for(uint j=0;j<sampleIndex;j++) {
+    float3 f=flowVelocity(p,group,k.y,k.z,k.w);
+    p+=ds*flowVelocity(p+.5*ds*f,group,k.y,k.z,k.w);
+}
+float3 tangent=normalize(flowVelocity(p,group,k.y,k.z,k.w)+float3(.00001,0,0));
+Item a;
+a.pos=flowWorld(p,group);
+a.color=flowWorld(tangent,group);
+a.size=1;
+a.angle=0;
+result[id]=a;"
+9 "" 2 144 0 1 0 0 0 0 0 0 0 "item.pos=0; item.size=1; item.angle=0; item.color=1;"
+10 "" 25 8 0 -40 42 2.0999999 1 1 0.980000019 0.899999976 0.649999976 ""
+16 "flow" 14 0 0 1 0 0 0 0 0 0 0 ""
+17 "" 4 0 0 1 0 0 0 0 0 0 0 "float s=2*uv.y-1;
+uint pathId=id%48u;
+float layer=(float)(pathId%8u)-3.5;
+float u=uv.x*stripGrowth(id,args[1].z);
+float grain=.5+.5*sin(s*53+layer*2-u*11);
+float ridges=.5+.5*sin(s*24+layer*.8+2*sin(u*6+(float)(pathId/8u)));
+float3 ivory=float3(.77,.76,.66)*(.66+.19*ridges+.15*grain);
+float spec=pow(saturate(dot(reflect(-suns[0].dir.xyz,n),v)),44);
+return ivory+.08*spec;"
+18 "" 25 8 0 145 18 0.449999988 0 0.819999993 0.899999976 1 1 ""
+25 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+256 "" 9 0 0 2 7.4000001 -0.349999994 0.479999989 1.85000002 0 0 0 0 ""
+257 "" 9 11000 0 2 8.10000038 0.419999987 0.649999976 1.85000002 0 0 0 0 ""
+258 "" 9 21500 0 2 8.10000038 1 0.479999989 1.85000002 0 0 0 0 ""
+-1
+0 0 1 1 0.0350000001 0.920000017 0.550000012 0.709999979 0 0 0 0 0 1 0.180000007 1 1 0 0.119999997 0 0.100000001 0.150000006 0 0.5 0 1 0 0 
+0
+STAGE 0 "Analytic curl / streamline field"
+STAGE 1 "Short strips / progressive deposition"
+STAGE 2 "Black background"
+STAGE 8 "Integrate 48 shared flow paths"
+STAGE 9 "144 strips / 3 cohorts"
+STAGE 10 "Key / shadows"
+STAGE 16 "Save trajectories: flow"
+STAGE 17 "Ivory fibers"
+STAGE 18 "Cool rim"
+STAGE 25 "Draw solid sheets"
+STAGE 256 "Initial view"
+STAGE 257 "Growth"
+STAGE 258 "Final view"

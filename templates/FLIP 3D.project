@@ -1,0 +1,242 @@
+STRATA11 18000 0
+1 0 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 0 1 0.5 1
+5 1 1 0.5 1
+5 2 1 0.5 1
+1 0 0.18 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 3 1 0.5 1
+5 4 1 0.5 1
+5 5 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 6 1 0.5 1
+5 7 1 0.5 1
+5 8 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 9 1 0.5 1
+5 10 1 0.5 1
+0 0 1 0.5 1
+0 "" 11 0 0 1 1 .94 1 0 0 0 0 "// @outputs Haze|Gravity|Slosh|Tint|Sun
+// @params Gravity|Tank motion|FLIP ratio|Pressure
+// @help 512 markers transfer momentum to an 8 cubed grid. Set FLIP ratio to zero for PIC smoothing, or try 0.94 for livelier splashes. The box is closed.
+#define SIDE 8
+#define BALLS 512
+
+// Body represents one grid cell or one marker, depending on the solver.
+struct Body {
+    float4 pr;
+    float4 vi;
+};
+RWStructuredBuffer<Body> trajectory : register(u1);
+StructuredBuffer<Body> states : register(t8);
+Buffer<float2> drive : register(t5);
+#define HZ 90
+Body sampleBody(uint id) {
+    float tick = max(0, time * HZ);
+    uint offset = (uint)tick * BALLS + id;
+    Body current = states[offset], nextBody = states[offset + BALLS];
+    current.pr = lerp(current.pr, nextBody.pr, frac(tick));
+    current.vi = lerp(current.vi, nextBody.vi, frac(tick));
+    return current;
+}
+
+uint cellIndex(int3 cell) {
+    cell = clamp(cell, 0, SIDE - 1);
+    return cell.x + SIDE * (cell.y + SIDE * cell.z);
+}
+
+int3 gridCoord(uint id) {
+    return int3(id % SIDE, (id / SIDE) % SIDE, id / (SIDE * SIDE));
+}
+
+int3 corner(int i) {
+    return int3(i & 1, (i >> 1) & 1, (i >> 2) & 1);
+}
+
+float weight3(float3 local, int3 offset) {
+    float3 w = lerp(1 - local, local, offset);
+    return w.x * w.y * w.z;
+}
+
+// Integer accumulation makes particle deposits atomic on Shader Model 5.
+groupshared int4 deposits[BALLS];
+groupshared float3 originalVelocity[BALLS];
+groupshared float3 gridVelocity[BALLS];
+groupshared float pressure[BALLS];
+
+[numthreads(BALLS, 1, 1)]
+void solveCS(uint id : SV_GroupIndex) {
+    uint start = (uint)passData.x;
+    int3 cell = gridCoord(id);
+    int3 X = int3(1, 0, 0), Y = int3(0, 1, 0), Z = int3(0, 0, 1);
+    uint xm = cellIndex(cell - X), xp = cellIndex(cell + X);
+    uint ym = cellIndex(cell - Y), yp = cellIndex(cell + Y);
+    uint zm = cellIndex(cell - Z), zp = cellIndex(cell + Z);
+    Body body;
+    if (!start) {
+        body.pr = float4(float3(.55, 1.43, 1.31) + cell * .57, .253);
+        body.vi = float4(.48, 0, 0, 0);
+        trajectory[id] = body;
+    } else
+        body = trajectory[start * BALLS + id];
+    float3 pos = body.pr.xyz;
+    float3 velocity = body.vi.xyz;
+    [loop] for (uint tick = start + 1; tick <= (uint)passData.y; tick++) {
+        float t = tick / (float)HZ;
+        float2 force = drive[tick] * pbdParams.xy;
+        // 1. Scatter mass and momentum to the eight surrounding nodes.
+        deposits[id] = 0;
+        GroupMemoryBarrierWithGroupSync();
+        int3 baseCell = int3(floor(pos));
+        float3 local = frac(pos);
+        [unroll] for (int i = 0; i < 8; i++) {
+            int3 offset = corner(i);
+            uint dest = cellIndex(baseCell + offset);
+            int mass = (int)round(32768 * weight3(local, offset));
+            int3 momentum = int3(round(mass * velocity));
+            InterlockedAdd(deposits[dest].x, momentum.x);
+            InterlockedAdd(deposits[dest].y, momentum.y);
+            InterlockedAdd(deposits[dest].z, momentum.z);
+            InterlockedAdd(deposits[dest].w, mass);
+        }
+        GroupMemoryBarrierWithGroupSync();
+        int4 accumulated = deposits[id];
+        bool filled = accumulated.w > 0;
+        float3 oldGrid = accumulated.xyz / (float)max(1, accumulated.w);
+        originalVelocity[id] = oldGrid;
+        // 2. Add gravity and lateral acceleration from the oscillating tank.
+        float3 acceleration =
+            float3(14 * sin(2.4 * t) * force.y, -10 * force.x, 8 * cos(1.61 * t) * force.y);
+        float3 field = filled ? oldGrid + acceleration / HZ : 0;
+        if (cell.x == 7)
+            field.x = 0;
+        if (cell.y == 7)
+            field.y = 0;
+        if (cell.z == 7)
+            field.z = 0;
+        gridVelocity[id] = field;
+        GroupMemoryBarrierWithGroupSync();
+        // 3. Backward divergence and forward gradient form a matched pair.
+        float divergence = field.x + field.y + field.z;
+        if (cell.x > 0)
+            divergence -= gridVelocity[xm].x;
+        if (cell.y > 0)
+            divergence -= gridVelocity[ym].y;
+        if (cell.z > 0)
+            divergence -= gridVelocity[zm].z;
+        float density = accumulated.w / 32768.0;
+        divergence -= .56 * max(0, density - 4.1);
+        float p = 0;
+        [loop] for (int iter = 0; iter < 12; iter++) {
+            pressure[id] = p;
+            GroupMemoryBarrierWithGroupSync();
+            float sum = pressure[xm] + pressure[xp] + pressure[ym] + pressure[yp] +
+                        pressure[zm] + pressure[zp];
+            p = density > .17 ? (sum - divergence) / 6 : 0;
+            GroupMemoryBarrierWithGroupSync();
+        }
+        pressure[id] = p;
+        GroupMemoryBarrierWithGroupSync();
+        field -=
+            saturate(pbdParams.w) * (float3(pressure[xp], pressure[yp], pressure[zp]) - p);
+        gridVelocity[id] = field;
+        GroupMemoryBarrierWithGroupSync();
+        // 4. Gather both the projected velocity (PIC) and its change (FLIP).
+        float3 pic = 0, delta = 0;
+        [unroll] for (int j = 0; j < 8; j++) {
+            int3 offset = corner(j);
+            uint sampleIndex = cellIndex(baseCell + offset);
+            float w = weight3(local, offset);
+            pic += w * gridVelocity[sampleIndex];
+            delta += w * (gridVelocity[sampleIndex] - originalVelocity[sampleIndex]);
+        }
+        velocity = lerp(pic, velocity + delta, saturate(pbdParams.z));
+        velocity *= min(.999, 10 / max(.001, length(velocity)));
+        // 5. Advance and resolve the six tank walls.
+        pos += velocity / HZ;
+        float3 clipped = clamp(pos, .37, 6.63);
+        if (clipped.x != pos.x)
+            velocity.x *= -.23;
+        if (clipped.y != pos.y)
+            velocity.y *= -.23;
+        if (clipped.z != pos.z)
+            velocity.z *= -.23;
+        pos = clipped;
+        body.pr.xyz = pos;
+        body.vi = float4(velocity, length(delta));
+        trajectory[tick * BALLS + id] = body;
+        GroupMemoryBarrierWithGroupSync();
+    }
+}"
+8 "" 1 20 0 1 0 0 0 0 0 0 0 "return sphere(uv);"
+16 "" 2 512 0 1 1 .38 1 0 0 0 0 "// @params Marker scale|Speed tint|Impulse tint|Brightness
+// @help pr stores grid coordinates and radius. vi stores velocity and the magnitude of the grid correction.
+Body marker = sampleBody(id);
+item.pos = marker.pr.xyz - 3.5;
+item.size = marker.pr.w * k.x;
+float speed = saturate(length(marker.vi.xyz) * .14 * k.y);
+item.color = lerp(float3(.015, .083, .32), float3(.025, .69, .79), speed);
+item.color += float3(.9, .48, .12) * saturate(marker.vi.w * k.z);
+item.color *= k.w;"
+24 "" 4 0 0 1 0 0 0 0 0 0 0 "// @help A cool rim and a tight highlight separate touching markers.
+float rim = pow(1 - saturate(dot(n, v)), 3);
+float spec = pow(saturate(dot(reflect(-v, n), normalize(float3(-.6, .7, -.52)))), 48);
+return color + float3(.16, .42, .71) * rim + spec * 1.6;"
+32 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+1 "" 1 8 0 1 0 0 0 0 0 0 0 "// @help Twelve narrow cylinders outline the closed container.
+float2 sides = float2(id % 2, (id / 2) % 2) * 2 - 1;
+float angle = uv.x * 2 * PI;
+float2 rails = 3.4 * sides + .024 * float2(cos(angle), sin(angle));
+float span = (uv.y - .5) * 6.8;
+return id < 4   ? float3(span, rails)
+       : id < 8 ? float3(rails.x, span, rails.y)
+                : float3(rails, span);"
+9 "" 2 12 0 1 0 0 0 0 0 0 0 "item.color = float3(.22, .38, .54);"
+17 "" 4 0 0 1 0 0 0 0 0 0 0 "return color;"
+25 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+2 "" 6 0 0 1 0 0 0 0 0 0 0 "float2 q = uv - .5;
+return float3(.006, .011, .029) + float3(.027, .069, .094) * exp(-6 * dot(q, q));"
+3 "" 25 13 0 -39 48 2.09 .78 1 .91 .83 1.6 ""
+11 "" 25 14 0 124 31 1.55 .38 .41 .69 1 1.2 ""
+256 "" 9 0 0 2 14.4 0.51 5.6 2.42 0 -.3 0 0 ""
+257 "" 9 6500 0 2 14.4 -0.59 5.6 2.42 0 -.3 0 0 ""
+258 "" 9 12500 0 2 14.4 0.31 5.6 2.42 0 -.3 0 0 ""
+259 "" 9 17999 0 2 14.4 0.51 5.6 2.42 0 -.3 0 0 ""
+-1
+0.26 9 1 1.1 .19 .94 .57 .72 .16 .3 .38 .08 1 1.03 .18 1 1 0 .11 .003 .05 .09 0 .48 0 1 1 .22
+0
+STAGE 0 "FLIP solver"
+STAGE 8 "Marker mesh"
+STAGE 16 "Read markers"
+STAGE 24 "Water gloss"
+STAGE 32 "Draw liquid"
+STAGE 1 "Tank rails"
+STAGE 9 "Twelve edges"
+STAGE 17 "Rim light"
+STAGE 25 "Draw tank"
+STAGE 2 "Deep blue"
+STAGE 3 "Key light"
+STAGE 11 "Blue fill"
+STAGE 256 "Tank orbit"
+STAGE 257 "Tank orbit"
+STAGE 258 "Tank orbit"
+STAGE 259 "Tank orbit"

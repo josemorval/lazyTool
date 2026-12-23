@@ -1,0 +1,132 @@
+STRATA11 10000 0
+1 0 1 0.5 1
+1 0 1 0.5 1
+1 0 0.579999983 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+4 1 0.400000006 0.5 1
+5 0 1 0.5 1
+5 1 1 0.5 1
+5 2 1 0.5 1
+1 0 0.579999983 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 3 1 0.5 1
+5 4 1 0.5 1
+5 5 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+4 1 0.550000012 0.5 1
+3 0 0.280000001 0.104999997 1
+5 6 1 0.5 1
+5 7 1 0.5 1
+5 8 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 9 1 0.5 1
+5 10 1 0.5 1
+0 0 1 0.5 1
+0 "" 12 0 0 1 0 0 0 0 0 0 0 "// Mismo pulso para polvo, chispas y reflejo del suelo.
+// El primer segundo deja tiempo para el fundido del reproductor.
+float burstAge() {
+    return frac((time - 1) / 2.4) * 2.4;
+}
+
+float2 diskDirection(uint index) {
+    float angle = index * 2.39996;
+    return float2(sin(angle), cos(angle));
+}"
+8 "" 6 0 0 1 0 0 0 0 0 0 0 "return float3(0.002, 0.004, 0.016);"
+1 "" 1 3 0 1 0 0 0 0 0 0 0 "return float3(uv.x - 0.5, 0, uv.y - 0.5);"
+9 "" 2 1 0 42 0 0 0 0 0 0 0 "// @params Width
+item.size = k.x;"
+17 "" 4 0 0 1 0 0 0 0 0 0 0 "float radius = length(p.xz);
+float light = exp(-radius * radius * 0.74 - 4 * burstAge());
+return float3(0.014, 0.032, 0.056) * exp(-radius * 0.24) + float3(1, 0.21, 0.03) * light;"
+25 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+2 "" 1 3 0 1 0 0 0 0 0 0 0 "// @billboard
+// @params Stretch
+float2 local = uv * 2 - 1;
+return float3(local.x, local.y * k.x, 0);"
+10 "" 18 24 0 82 0.13 0.24 0.93 0 0 0 0 "// @analytic
+// @params Seed|Delay|Radius|Size
+// El Transform recibe el origen, el tamaño y tres valores únicos por partícula.
+float seed = id + k.x;
+float2 start = diskDirection(id) * k.z * hash(seed);
+item.pos = float3(start.x, 0.05, start.y);
+item.size = k.w;
+item.color = float3(hash(seed + 11), hash(seed + 31), hash(seed + 71) * k.y);
+item.angle = 0;"
+18 "" 3 0 0 2 5 0.79 0.43 0 0 0 0 "// @params Radius|Drag|Rise|Opacity
+float age = max(0, burstAge() - item.color.z);
+float reach = 1 - exp(-age * k.y);
+item.pos.xz += diskDirection(id) * k.x * reach * (0.25 + 0.75 * item.color.x);
+item.pos.y += k.z * age * item.color.y;
+item.size *= reach + 0.38 * age;
+item.angle = age + id;
+float fade = smoothstep(0, 0.1, age) * (1 - smoothstep(0.24, 1.94, age));
+item.color = float3(0.073, 0.144, fade * k.w);"
+26 "" 4 2 0 0.48 0 0 0 0 0 0 0 "// @params Softness
+float2 local = uv * 2 - 1;
+float feather = saturate(1 - dot(local, local));
+particleOpacity = color.z * feather * feather * softParticle(k.x);
+return float3(color.xy, 0.21);"
+34 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+3 "" 1 3 0 2.3 0 0 0 0 0 0 0 "// @billboard
+// @params Stretch
+float2 local = uv * 2 - 1;
+return float3(local.x, local.y * k.x, 0);"
+11 "" 18 680 0 11 0.068 0.13 0.044 0 0 0 0 "// @analytic
+// @params Seed|Delay|Radius|Size
+// El Transform recibe el origen, el tamaño y tres valores únicos por partícula.
+float seed = id + k.x;
+float2 start = diskDirection(id) * k.z * hash(seed);
+item.pos = float3(start.x, 0.05, start.y);
+item.size = k.w;
+item.color = float3(hash(seed + 11), hash(seed + 31), hash(seed + 71) * k.y);
+item.angle = 0;"
+19 "" 3 0 0 10.4 4.7 13.8 12 0 0 0 0 "// @params Speed|Spread|Gravity|Light
+float age = max(0, burstAge() - item.color.z);
+float2 lateral = diskDirection(id) * k.y * item.color.x;
+float launch = k.x * (0.15 + 0.85 * item.color.y);
+float3 velocity = float3(lateral.x, launch - k.z * age, lateral.y);
+item.pos.xz += lateral * age;
+item.pos.y += age * (launch - 0.5 * k.z * age);
+item.angle = -atan2(dot(velocity, rightAspect.xyz), dot(velocity, upFocus.xyz) + 0.0001);
+item.size *= smoothstep(0, 0.035, age) * (1 - smoothstep(1.0, 1.9, age));
+item.color = lerp(float3(1, 0.1, 0.01), float3(1, 0.65, 0.2), item.color.y) * k.w;"
+27 "" 4 1 0 0.059 0 0 0 0 0 0 0 "// @params Softness
+float2 local = uv * 2 - 1;
+float mask = saturate(1 - dot(local, local));
+particleOpacity = mask * mask * softParticle(k.x);
+return color;"
+35 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+256 "" 9 0 0 0 9 0.29 1.1 1.85 0 1.5 0 0 ""
+-1
+0.0350000001 2 1 1 0.379999995 1.20000005 0.550000012 0.709999979 0.0599999987 0.0399999991 0.159999996 0.129999995 0 1 0.180000007 1 1 0 0.239999995 0.00200000009 0.109999999 0.180000007 0 0.5 0 1 0 0 
+0
+STAGE 0 "Shared / one-shot clock"
+STAGE 8 "Sky"
+STAGE 1 "Stage"
+STAGE 9 "Stage size"
+STAGE 17 "Contact light"
+STAGE 25 "Draw stage"
+STAGE 2 "Camera-facing card"
+STAGE 10 "Spawn / seed and delay"
+STAGE 18 "Motion / drag"
+STAGE 26 "Smoke / alpha"
+STAGE 34 "Draw dust"
+STAGE 3 "Camera-facing card"
+STAGE 11 "Spawn / seed and delay"
+STAGE 19 "Motion / gravity"
+STAGE 27 "Sparks / additive"
+STAGE 35 "Draw sparks"

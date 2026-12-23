@@ -1,0 +1,402 @@
+STRATA11 40000 0
+1 0 0 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 0 1 0.5 1
+5 1 1 0.5 1
+5 2 1 0.5 1
+1 0 0.45 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 3 1 0.5 1
+5 4 1 0.5 1
+5 5 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 6 1 0.5 1
+5 7 1 0.5 1
+5 8 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 9 1 0.5 1
+5 10 1 0.5 1
+0 0 1 0.5 1
+0 "" 1 16 0 1 0 0 0 0 0 0 0 "// @help Five separate solid panels per crate; open top.
+int boxId = id / 5, panelId = id % 5;
+return panelGeo(uv, wallExtent(boxId, panelId), boxId == 0 ? .025 : .018);"
+1 "" 1 20 0 1 0 0 0 0 0 0 0 "// @help Hinged top lid; physical mesh rotates about rear edge.
+int i = id;
+float3 e = crateExt(i);
+float w = i == 0 ? .095 : .055;
+float3 q = panelGeo(uv, float3(e.x, w, e.z), i == 0 ? .025 : .018);
+q.z -= e.z;
+float a = opening(i) * 1.78;
+float2 yz = turn(q.yz, a);
+q.yz = yz;
+return q;"
+2 "" 1 64 0 1 0 0 0 0 0 0 0 "return sphere(uv);"
+3 "" 1 36 0 1 0 0 0 0 0 0 0 "return sphere(uv);"
+4 "" 1 16 0 1 0 0 0 0 0 0 0 "// @help Pedestals, monumental white concrete blocks and inclined ramps.
+if (id < 20) {
+    float h = max(.12, foundation(id + 1));
+    return panelGeo(uv, float3(1.36, h * .5, 1.36), .022);
+}
+
+int j = id - 20;
+if (j < 8) {
+    float h = 1.2 + hash(j + 31) * 3.9;
+    return panelGeo(uv, float3(1.45, h * .5, 2.25), .045);
+}
+float3 q = panelGeo(uv, float3(1.1, .18, 2.25), .025);
+q.yz = turn(q.yz, j % 2 == 0 ? -.29 : .29);
+return q;"
+5 "" 1 4 0 1 0 0 0 0 0 0 0 "return float3(uv.x * 2 - 1, 0, uv.y * 2 - 1);"
+6 "" 6 0 0 1 1 0 0 0 0 0 0 "// @params Sky intensity|Sun intensity
+// @help Convert UV to a camera ray and sample the cloud field. Sky intensity scales the background radiance.
+float2 q = (uv * 2 - 1) * float2(rightAspect.w, -1) / forwardLens.w;
+float3 rd = normalize(forwardLens.xyz + q.x * rightAspect.xyz + q.y * upFocus.xyz);
+return envSky(rd) * k.x;"
+7 "" 12 0 0 1 0 0 0 0 0 0 0 "// @help COMMON / layout, animation and environment. All solid objects use native triangle surfaces.
+float3 panelGeo(float2 uv, float3 ext, float bevel) {
+    float t = uv.x * 4;
+    float2 edge = t < 1   ? float2(2 * t - 1, -1)
+                  : t < 2 ? float2(1, 2 * t - 3)
+                  : t < 3 ? float2(5 - 2 * t, 1)
+                          : float2(-1, 7 - 2 * t);
+    float3 q = float3(edge.x, clamp(uv.y * 4 - 2, -1, 1), edge.y);
+    q.xz *= saturate(min(uv.y, 1 - uv.y) * 4);
+    float3 p = q * ext;
+    float3 core = clamp(p, bevel - ext, ext - bevel);
+    return core + normalize(p - core) * bevel;
+}
+
+float ease01(float x) {
+    x = saturate(x);
+    return x * x * (3 - 2 * x);
+}
+
+float opening(int i) {
+    if (i == 0)
+        return ease01((time - 1.6) / 4.3);
+    if (i == 3 || i == 8 || i == 15 || i == 20)
+        return 0;
+    return ease01((time - 10.0 - .27 * i) / 1.8);
+}
+
+int baseID(int i) {
+    return i > 20 ? (i == 21 ? 3 : i == 22 ? 8 : i == 23 ? 15 : 20) : i;
+}
+
+float foundation(int i) {
+    return i == 3 || i == 15 ? 1.30 : i == 8 || i == 20 ? .85 : i == 6 || i == 13 ? 1.65 : 0;
+}
+float3 crateCenter(int i) {
+    if (i == 0)
+        return float3(0, 1.35, 0);
+    int j = baseID(i), a = j - 1;
+    return float3((a % 4 - 1.5) * 5.5, .87 + foundation(j) + (i > 20 ? 1.78 : 0),
+                  5.2 + (a / 4) * 5.0);
+}
+float3 crateExt(int i) {
+    return i == 0 ? float3(1.65, 1.35, 1.65) : float3(.88, .87, .88);
+}
+float3 wallExtent(int i, int j) {
+    float3 e = crateExt(i);
+    float w = i == 0 ? .095 : .055;
+    if (j == 0)
+        return float3(e.x, w, e.z);
+    if (j < 3)
+        return float3(w, e.y, e.z);
+    return float3(e.x - 2 * w, e.y, w);
+}
+float3 wallOffset(int i, int j) {
+    float3 e = crateExt(i);
+    float w = i == 0 ? .095 : .055;
+    if (j == 0)
+        return float3(0, -e.y + w, 0);
+    if (j < 3)
+        return float3((j == 1 ? -1 : 1) * (e.x - w), 0, 0);
+    return float3(0, 0, (j == 3 ? -1 : 1) * (e.z - w));
+}
+float3 ballPaint(int i) {
+    int j = i % 6;
+    return j == 0   ? float3(.9, .025, .014)
+           : j == 1 ? float3(.012, .42, .95)
+           : j == 2 ? float3(1, .65, .025)
+           : j == 3 ? float3(.04, .66, .11)
+           : j == 4 ? float3(.65, .025, .48)
+                    : float3(1, .22, .025);
+}
+float3 heroPos() {
+    float3 a = float3(.12, .59, .32);
+    float u = ease01((time - 11.4) / 2.1);
+    if (time < 13.5)
+        return a + float3(0, 3.05 * u, 0);
+    u = ease01((time - 13.5) / 3.3);
+    if (time < 16.8) {
+        float x = ease01(u * 1.65), y = ease01((u - .56) / .44);
+        return float3(lerp(a.x, 2.65, x), lerp(3.64, .42, y), lerp(a.z, -2.8, x));
+    }
+    u = ease01((time - 16.8) / 11.0);
+    if (time < 27.8) {
+        float z = lerp(-2.8, 12.5, u);
+        float x = 2.65 * (1 - ease01((z - 2.1) / 1.8));
+        return float3(x, .42 + .18 * abs(sin(u * PI * 7)), z);
+    }
+    u = ease01((time - 27.8) / 10);
+    return lerp(float3(0, .42, 12.5), float3(.5, .42, 24.5), u) +
+           float3(0, .15 * abs(sin(u * PI * 5)), 0);
+}
+float3 coloredPos(int i) {
+    float3 c = crateCenter(i);
+    float age = time - (12.2 + .27 * i);
+    float3 p = c + float3(0, -.4, 0);
+    float u = ease01(age / 1.6);
+    if (age < 1.6)
+        return p + float3(0, 1.9 * u, 0);
+    float side = (baseID(i) % 2 == 0 ? 1 : -1);
+    float3 a = p + float3(0, 1.9, 0), b = float3(c.x + side * 2.15, .33, c.z - 1.8);
+    u = ease01((age - 1.6) / 2.6);
+    if (age < 4.2) {
+        float move = ease01(u * 1.6), drop = ease01((u - .55) / .45);
+        return float3(lerp(a.x, b.x, move), lerp(a.y, b.y, drop) + .15 * sin(move * PI),
+                      lerp(a.z, b.z, move));
+    }
+    u = saturate((age - 4.2) / 13);
+    return b + float3(.30 * sin(u * PI * 4 + i), .16 * abs(sin(u * PI * 9)), u * 3.3);
+}
+
+float fieldNoise(float2 p) {
+    float2 a = floor(p), f = frac(p);
+    f = f * f * (3 - 2 * f);
+    float s = dot(a, float2(17, 113));
+    return lerp(lerp(hash(s), hash(s + 17), f.x), lerp(hash(s + 113), hash(s + 130), f.x),
+                f.y);
+}
+
+float cloudsAt(float2 p) {
+    float v = 0, a = .55;
+    [unroll] for (int j = 0; j < 4; j++) {
+        v += a * fieldNoise(p);
+        p = p * 2.05 + 9.3;
+        a *= .5;
+    }
+    return smoothstep(.49, .73, v);
+}
+float3 sunVector() {
+    return normalize(float3(-.29, .87, -.40));
+}
+float3 envSky(float3 r) {
+    float h = max(.04, r.y);
+    float3 c = lerp(float3(.64, .80, .98), float3(.055, .32, .88), pow(saturate(r.y), .56));
+    float cloud = cloudsAt(r.xz / (h + .22) * 3.2 + float2(time * .013, 0));
+    c = lerp(c, float3(1.25, 1.29, 1.34), cloud * smoothstep(-.02, .16, r.y) * .87);
+    c = lerp(float3(.32, .35, .37), c, smoothstep(-.25, .04, r.y));
+    float s = saturate(dot(r, sunVector()));
+    return c + float3(1, .88, .65) * (1.7 * pow(s, 50) + 9 * pow(s, 900));
+}
+float3 metalEnv(float3 r) {
+    float3 env = envSky(r);
+    float buildings = smoothstep(.04, .065, r.y) * (1 - smoothstep(.15, .24, r.y));
+    float stripes = smoothstep(.15, .25, frac(atan2(r.x, r.z) * 3.2));
+    return lerp(env, float3(.85, .89, .92), buildings * stripes * .78);
+}
+float3 boxFinish(float3 p, float3 n, float3 v, float3 color, int i) {
+    float3 r = reflect(-v, n);
+    float fres = pow(1 - saturate(dot(n, v)), 5);
+    float grain = hash(dot(floor(p * 95), float3(17, 37, 97)));
+    float3 c = color * (.92 + .12 * grain) + metalEnv(r) * (.035 + .12 * fres);
+    if (i == 0 && time < 8.8) {
+        float light = opening(0);
+        c *= .045 + .955 * light;
+    }
+    return c;
+}"
+8 "" 2 125 0 1 1 0 0 0 0 0 0 "// @params Shell tone
+// @help Each group of five panels forms one enclosure. All five share the same center and shell tone.
+int boxId = id / 5, panelId = id % 5;
+item.pos = crateCenter(boxId) + wallOffset(boxId, panelId);
+item.size = 1;
+item.color = (boxId == 0 ? float3(.34, .38, .43) : float3(.77, .80, .83)) * k.x;"
+9 "" 2 25 0 1 0 0 0 0 0 0 0 "// @params Lid tone
+// @help Place the lid pivot on the rear edge so the lid can swing around it without moving the base.
+float3 e = crateExt(id);
+item.pos = crateCenter(id) + float3(0, e.y + .025, e.z);
+item.size = 1;
+item.color = (id == 0 ? float3(.41, .44, .47) : float3(.83, .86, .89)) * k.x;"
+10 "" 2 1 0 0.4 0 0 0 0 0 0 0 "// @params Radius
+item.pos = heroPos();
+item.size = k.x;
+item.color = float3(.012, .014, .018);"
+11 "" 2 24 0 0.31 1 0 0 0 0 0 0 "// @params Radius|Color intensity
+// @help Offset the release time of each sphere. Radius changes its silhouette and Color intensity scales its tint.
+int i = id + 1;
+item.pos = coloredPos(i);
+item.size = (i == 3 || i == 8 || i == 15 || i == 20) ? 0 : k.x;
+item.color = ballPaint(i) * k.y;"
+12 "" 2 32 0 1 0 0 0 0 0 0 0 "// @params Concrete tone
+// @help Align pedestals, obstacles and ramps with the crate layout from the shared geometry helpers.
+if (id < 20) {
+    int i = id + 1;
+    float3 c = crateCenter(i);
+    float h = foundation(i);
+    item.pos = float3(c.x, h * .5, c.z);
+    item.size = h > .01 ? 1 : 0;
+} else {
+    int j = id - 20;
+    if (j < 8) {
+        float h = 1.2 + hash(j + 31) * 3.9;
+        item.pos = float3(j < 4 ? -13.2 : 13.2, h * .5, 6.2 + (j % 4) * 6.0);
+    } else {
+        item.pos = float3(j < 10 ? -11.6 : 11.6, .79, 9 + (j % 2) * 10);
+    }
+}
+item.color = float3(.89, .91, .93) * k.x;"
+13 "" 2 1 0 1 1 1 1 0 0 0 0 "item.pos = float3(0, -.015, 10);
+item.size = 46;
+item.color = float3(.85, .88, .91);"
+14 "" 25 48 0 -36 60 2.3 1 1 0.94 0.82 1.6 ""
+15 "" 8 0 0 0.85 0.65 0 0 0 0 0 0 "// @params Shaft strength|Dust density
+// @help Use scene depth to stop the light at solid surfaces. Dust density makes the illuminated region more visible.
+if (time >= 8.8)
+    return color;
+float2 q = (uv * 2 - 1) * float2(rightAspect.w, -1) / forwardLens.w;
+float3 rd = forwardLens.xyz + q.x * rightAspect.xyz + q.y * upFocus.xyz;
+float3 ro = eyeTime.xyz;
+// One analytic slab intersection, depth from the rasterized mesh. No ray marching.
+float3 lo = float3(-.58, .22, -.65), hi = float3(.70, 2.69, .75);
+float3 inv = 1.0 / (rd + float3(.000013, .000017, .000019));
+float3 a = (lo - ro) * inv, b = (hi - ro) * inv;
+float3 mn = min(a, b), mx = max(a, b);
+float nearT = max(0, max(mn.x, max(mn.y, mn.z)));
+float farT = min(inputFrame.SampleLevel(linearClamp, uv, 0).a, min(mx.x, min(mx.y, mx.z)));
+float len = max(0, farT - nearT);
+float3 mid = ro + rd * (nearT + farT) * .5;
+float dust = .65 + .35 * fieldNoise(mid.xz * 9 + mid.y * 3 + time * .12);
+float beam = (1 - exp(-len * .48)) * opening(0) * k.x * lerp(1, dust, k.y);
+return color + float3(.66, .79, 1.0) * beam * .31;"
+16 "" 4 0 0 1 1 1 1 0 0 0 0 "// @help Satin enamel, inner liner and fine machining seams.
+int boxId = id / 5, panelId = id % 5;
+float3 c = boxFinish(p, n, v, color, boxId);
+float2 grid = abs(frac(p.xz * 1.25 + .5) - .5);
+float seam = smoothstep(.488, .5, max(grid.x, grid.y));
+if (panelId == 0)
+    c *= 1 - .14 * seam;
+return c;"
+17 "" 4 0 0 1 1 1 1 0 0 0 0 "// @help Darken the narrow stripe along the lid while keeping the enclosure finish underneath.
+float3 c = boxFinish(p, n, v, color, id);
+float3 e = crateExt(id);
+float x = abs(p.x - crateCenter(id).x) / e.x;
+float stripe = (1 - smoothstep(.012, .025, abs(x - .76)));
+return lerp(c, c * .48, stripe * .8);"
+18 "" 4 0 0 1 1 0 0 0 0 0 0 "// @params Reflection|Polish
+// @help Reflect the environment about the surface normal. Lower Reflection to reveal more of the dark base.
+float3 r = reflect(-v, n);
+float f = pow(1 - saturate(dot(n, v)), 4);
+float3 env = metalEnv(r);
+float spec = pow(saturate(dot(r, sunVector())), 95);
+if (time < 8.8) {
+    float o = opening(0);
+    float window = smoothstep(.18, .28, r.y) * (1 - smoothstep(.96, .995, r.y)) *
+                   smoothstep(-.72, -.63, r.z);
+    env = env * (.018 + .25 * o) + float3(1.1, 1.24, 1.48) * window * o;
+    spec *= o;
+}
+return color + env * (.16 + .63 * f) * k.x + spec * 2.8 * k.y;"
+19 "" 4 0 0 1 1 1 1 0 0 0 0 "// @help Blend each colored sphere with the sky reflected in the view direction.
+float3 r = reflect(-v, n);
+float f = pow(1 - saturate(dot(n, v)), 4);
+float spec = pow(saturate(dot(r, sunVector())), 76);
+return color * (.83 + .14 * n.y) + metalEnv(r) * (.045 + .27 * f) + spec * 1.65;"
+20 "" 4 0 0 0.65 1 0 0 0 0 0 0 "// @params Wetness|Texture
+// @help The normal determines how much wetness catches the sky. Texture controls the small surface variation.
+float3 r = reflect(-v, n);
+float f = pow(1 - saturate(dot(n, v)), 5);
+float g = fieldNoise(p.xz * 8 + p.y * 7);
+float3 c = color * (.94 + .08 * g * k.y);
+float wet = k.x * (.08 + .22 * saturate(n.y));
+return lerp(c, metalEnv(r), wet * (.35 + .65 * f)) +
+       pow(saturate(dot(r, sunVector())), 72) * wet;"
+21 "" 4 0 0 0.82 1 0 0 0 0 0 0 "// @params Wetness|Joint strength
+// @help Repeat joints across the horizontal plane. Wetness changes the strength of the reflected environment.
+float2 tile = abs(frac(p.xz * .5 + .5) - .5);
+float seam = smoothstep(.493, .5, max(tile.x, tile.y));
+float grain = fieldNoise(p.xz * 12);
+float3 c = color * (.94 + .08 * grain) * (1 - seam * .24 * k.y);
+float3 r = reflect(-v, n);
+float f = pow(1 - saturate(dot(n, v)), 5);
+float wet = k.x * (.35 + .65 * fieldNoise(p.xz * .85));
+return lerp(c, metalEnv(r), wet * (.12 + .55 * f)) +
+       wet * pow(saturate(dot(r, sunVector())), 85) * 1.8;"
+22 "" 26 0 0 0.55 1.3 1 2 0 0 0 0 ""
+24 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+25 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+26 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+27 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+28 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+29 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+256 "" 9 0 0 2 1.81570923 -0.468573678 0.37 2.1 0.12 0.59 0.32 0 ""
+257 "" 9 8700 0 0 1.73078017 -0.391235579 0.34 2 0.12 0.68 0.32 0 ""
+258 "" 9 8800 0 2 21.6333077 -0.588002604 8.3 1.65 0 1.7 8 0 ""
+259 "" 9 11250 0 0 11.6726175 -0.815691923 4.6 1.95 0 1.8 1 0 ""
+260 "" 9 11400 0 2 7.20069441 -0.657389105 1.1 2.25 0 1.7 0 0 ""
+261 "" 9 16800 0 0 6.78011799 -0.921395581 2.3 2.1 1.2 1.1 -0.4 0 ""
+262 "" 9 17000 0 2 17.2046505 0.620249486 4.5 1.85 0 1.5 9 0 ""
+263 "" 9 23000 0 0 13.892444 1.04272188 6.9 1.8 0 1.1 13 0 ""
+264 "" 9 23100 0 2 3.4 -0.489957326 0.75 2.1 0 0.7 7 0 ""
+265 "" 9 27800 0 0 3.31058907 -0.43662716 1.1 2 0 0.55 12.5 0 ""
+266 "" 9 28000 0 2 13.0384048 -1.64756822 9 1.75 0 1 15 0 ""
+267 "" 9 33000 0 0 8.54400375 -1.929567 6 1.8 0 1 20 0 ""
+268 "" 9 33100 0 2 2.15870331 1.80453951 0.88 2.1 0.2 0.52 19 0 ""
+269 "" 9 39800 0 0 3.26496554 1.09345094 1.1 2.2 0.5 0.45 24.5 0 ""
+-1
+0.5 10 1 1 0.28 0.8 0.42 0.65 0.22 0.12 0.28 0.1 1 1 0.18 1 1.1 0 0.12 0.009 0.12 0.25 0 0.49 0 1 0 0
+4
+4 0 2 0.75
+4 1600 2 0.75
+4 5900 0 1
+4 8800 2 1.05
+DOF 1
+STAGE 0 "Box mesh"
+STAGE 1 "Lid mesh"
+STAGE 2 "Hero mesh"
+STAGE 3 "Ball mesh"
+STAGE 4 "Ramps"
+STAGE 5 "Floor mesh"
+STAGE 6 "Sky"
+STAGE 7 "Layout"
+STAGE 8 "Box layout"
+STAGE 9 "Hinges"
+STAGE 10 "Hero path"
+STAGE 11 "Ball paths"
+STAGE 12 "Place decks"
+STAGE 13 "Floor size"
+STAGE 14 "Sunlight"
+STAGE 15 "Light shafts"
+STAGE 16 "Panel finish"
+STAGE 17 "Lid finish"
+STAGE 18 "Black gloss"
+STAGE 19 "Color gloss"
+STAGE 20 "Deck finish"
+STAGE 21 "Wet floor"
+STAGE 22 "Bounce light"
+STAGE 24 "Draw cases"
+STAGE 25 "Draw lids"
+STAGE 26 "Draw hero"
+STAGE 27 "Draw balls"
+STAGE 28 "Draw decks"
+STAGE 29 "Draw floor"

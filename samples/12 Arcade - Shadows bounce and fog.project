@@ -1,0 +1,124 @@
+STRATA11 12000 0
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 "" 1 8 0 0 0 0 0 0 0 0 0 "// @help Use a square cross section rotated by 45 degrees and cap both ends.
+float a = uv.x * 2 * PI + PI * .25;
+float h = clamp(uv.y * 1.25 - .125, 0, 1);
+float cap = saturate(min(uv.y, 1 - uv.y) * 10);
+return float3(.44 * cos(a) * cap, 4 * h, .44 * sin(a) * cap);"
+8 "" 2 24 0 1.34 1 0 0 0 0 0 0 "// @params Spacing|Height
+// @help Two rows of pillars leave a clear path for the camera.
+float side = (id % 2 == 0) ? -1 : 1;
+item.pos = float3(side * 1.86, 0, ((float)(id / 2) - 5) * k.x);
+item.size = k.y;
+item.color = side > 0 ? float3(.12, .27, .39) : float3(.67, .28, .09);
+item.angle = 0;"
+16 "" 4 0 0 0 0 0 0 0 0 0 0 "// @help Directional lighting and shadows are applied after this material returns its albedo.
+return color * (.85 + .15 * cos(44 * p.y));"
+24 "" 5 0 0 0 0 0 0 0 0 0 0 ""
+1 "" 1 4 0 0 0 0 0 0 0 0 0 "// @help Use an XZ plane as a receiver for the shadows.
+return float3(uv.x * 2 - 1, 0, uv.y * 2 - 1);"
+9 "" 2 1 0 0 0 0 0 0 0 0 0 "// @help Place the receiver just below the pillars.
+item.pos = float3(0, -.01, 0);
+item.size = 16;
+item.color = .37;
+item.angle = 0;"
+17 "" 4 0 0 0 0 0 0 0 0 0 0 "// @help Thin grout lines make the light direction easier to see.
+float2 seam = abs(frac(p.xz) - .5);
+return color * lerp(1, .42, smoothstep(.48, .5, max(seam.x, seam.y)));"
+25 "" 5 0 0 0 0 0 0 0 0 0 0 ""
+2 "" 25 24 0 -66 23 4.1 1 1 0.61 0.29 1.2 ""
+10 "" 25 24 0 130 39 1 0.55 0.15 0.42 1 1.5 ""
+18 "" 26 0 0 1.6 2.3 1.3 2 0 0 0 0 ""
+26 "" 27 70 0 0.057 18 0.48 0.28 0 0 0 0 "// @params Density|Reach|Forward|Dust
+// @help March from the camera to the visible surface. Directional shadows carve the shafts. Use more samples to reduce grain.
+float2 ndc = (uv * 2 - 1) * float2(rightAspect.w, -1) / forwardLens.w;
+float3 ray = normalize(forwardLens.xyz + rightAspect.xyz * ndc.x + upFocus.xyz * ndc.y);
+float depth = inputFrame.SampleLevel(linearClamp, uv, 0).a;
+float reach = min(max(.001, k.y), depth / max(.001, dot(ray, forwardLens.xyz)));
+float ds = reach / passData.y;
+float jitter = hash(dot(floor(uv * float2(1280, 720)), float2(17, 57)));
+float transmission = 1;
+float3 scattered = 0;
+float g = clamp(k.z, -.92, .92);
+[loop] for (int j = 0; j < (int)passData.y; j++) {
+    float3 pos = eyeTime.xyz + ray * ((j + jitter) * ds);
+    float density =
+        max(0, k.x) *
+        (1 + saturate(k.w) * sin(pos.y * 4 + sin(pos.x * 3 + time * .4) + pos.z * .78));
+    float opacity = 1 - exp(-density * ds);
+    float3 light = 0;
+    [unroll] for (int h = 0; h < 2; h++) {
+        SunData sun = suns[h];
+        if (sun.dir.w > 0) {
+            float3 q = sunProject(sun, pos);
+            float visibility = 1;
+            if (sun.axisY.w > 0 && max(abs(q.x), abs(q.y)) < .5 && abs(q.z) < .5) {
+                float lit = sunShadow[h].SampleCmpLevelZero(
+                    sunCompare, .5 + q.xy * float2(1, -1), .5 + q.z - .0004);
+                visibility = lerp(1, lit, sun.axisY.w);
+            }
+            float phase =
+                (1 - g * g) * pow(max(.006, 1 + g * g - 2 * g * dot(ray, sun.dir.xyz)), -1.5);
+            light += sun.tint.rgb * sun.dir.w * visibility * phase * .25;
+        }
+    }
+    scattered += light * opacity * transmission;
+    transmission *= 1 - opacity;
+}
+return color * transmission + scattered;"
+7 "" 6 0 0 0 0 0 0 0 0 0 0 "// @help Mix a dark horizon and a cool halo in normalized screen space.
+float2 q = uv - float2(.48, .43);
+return float3(.003, .005, .014) + float3(.024, .045, .086) * exp(-9 * dot(q, q));"
+256 "" 9 0 0 2 6.6 0.07 1.45 1.88 0 1.37 0 0 ""
+-1
+0 0 1 1 .37 .83 .52 .72 0 0 0 .28 0 1 .18 1 1 0 .21 .008 .13 0 0 .5 0 1 0 0
+0
+STAGE 0 "Column mesh"
+STAGE 8 "Colonnade"
+STAGE 16 "Painted stone"
+STAGE 24 "Draw copies"
+STAGE 1 "Ground"
+STAGE 9 "Wide floor"
+STAGE 17 "Paving"
+STAGE 25 "Draw copies"
+STAGE 2 "Amber key"
+STAGE 10 "Blue fill"
+STAGE 18 "Screen bounce"
+STAGE 26 "Light shafts"
+STAGE 7 "Midnight"
+STAGE 256 "View"

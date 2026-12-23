@@ -1,0 +1,202 @@
+STRATA11 10000 0
+1 0 1 0.5 1
+1 0 1 0.5 1
+1 0 0.579999983 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+4 1 0.400000006 0.5 1
+5 0 1 0.5 1
+5 1 1 0.5 1
+5 2 1 0.5 1
+1 0 0.579999983 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 3 1 0.5 1
+5 4 1 0.5 1
+5 5 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+4 1 0.550000012 0.5 1
+3 0 0.280000001 0.104999997 1
+5 6 1 0.5 1
+5 7 1 0.5 1
+5 8 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 9 1 0.5 1
+5 10 1 0.5 1
+0 0 1 0.5 1
+0 "" 12 0 0 1 0 0 0 0 0 0 0 "float rn(float x){return frac(52.982*frac(x*.06711056+.005837*x*x*.001));}
+float vn(float2 a){
+ float2 b=floor(a),f=frac(a); f=f*f*(3-2*f);
+ float h=b.x+b.y*173;
+ return lerp(lerp(hash(h),hash(h+1),f.x),lerp(hash(h+173),hash(h+174),f.x),f.y);
+}
+float mist(float2 a){return .54*vn(a)+.28*vn(a*2.15+24)+.13*vn(a*4.73)+.05*vn(a*11);}
+float pulse(float x){return exp(-x*x);}
+float travel(){return saturate((time-4.81)/.87);}
+float2 pathEnd(){return float2(-5.3,-10);}
+float2 channel(float2 p){float2 d=normalize(pathEnd());return float2(dot(p,d),dot(p,float2(-d.y,d.x)));}
+float coreY(){return .46+3.09*smoothstep(-.4,4.1,time)*(1-smoothstep(4.62,4.88,time));}
+float3 violet(){return float3(.46,.065,1);}
+float3 pink(){return float3(1,.125,.64);}"
+1 "" 6 0 0 1 0 0 0 0 0 0 0 "float2 q=(uv-.5)*float2(rightAspect.w,-1);
+float3 ray=forwardLens.xyz+2*(rightAspect.xyz*q.x+upFocus.xyz*q.y)/forwardLens.w;
+float h=abs(ray.y);
+float3 sky=float3(.16,.18,.52)*(.032+exp(-h*12)+2.4*exp(-h*165));
+float2 x=eyeTime.xz+ray.xz*eyeTime.y/max(.001,-ray.y);
+float2 cell=x*.72;
+float tile=frac(dot(floor(cell),.5))*2;
+float grain=mist(x*3);
+float3 floorC=float3(.024,.022,.080)*(.48+tile*.86)*(.53+grain);
+float2 a=channel(x);
+float r=length(x);
+float f=mist(x*1.6-time*.7);
+float hot=pow(saturate(f*1.48),5);
+float glow=pulse(r*.34)*(1-smoothstep(4.9,6,time));
+float lane=pulse(a.y*.72)*smoothstep(-2,0,a.x)*(1-smoothstep(10,12,a.x))*smoothstep(-.4,.15,time-4.81-a.x*.077);
+float shock=length(x-pathEnd()*travel());
+float hit=pulse((time-5.3)*2.8);
+float3 c=floorC+violet()*glow*(.17+hot*2.7)+float3(.87,.12,1)*lane*(.19+hot*7)*(1-smoothstep(9.4,10.4,time));
+c+=pink()*hit*(pulse(shock*.46)*2+pulse((shock-3)*12));
+c+=float3(.65,.066,.015)*pulse(length(x-pathEnd())*1.5);
+return lerp(sky,c,smoothstep(.008,.22,-ray.y));"
+2 "" 1 44 0 1 0 0 0 0 0 0 0 "return sphere(uv);"
+10 "" 2 2 0 1 0 0 0 0 0 0 0 "item.pos=id==0?float3(0,coreY(),0):float3(-5.3,.54,-10);
+item.size=id==0?.45:.54;
+item.color=id==0?violet():float3(1,.097,.012);"
+18 "" 4 0 0 1 0 0 0 0 0 0 0 "float d=saturate(dot(n,v));
+return color*(.009+.036*vn(uv*16)+.09*(1-d)+18*exp(-d*9));"
+26 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+3 "" 1 7 0 1 0 0 0 0 0 0 0 "// @flat
+float3 s=sphere(uv);
+s*=.72+.48*hash(floor(s.x*4+.5)+floor(s.y*4+.5)*21+floor(s.z*4+.5)*471+id*13);
+s.y*=.63+hash(id+141);
+s.xy=turn(s.xy,id+min(time,7)*(.3+hash(id)));
+return s;"
+11 "" 2 1050 0 1 0 0 0 0 0 0 0 "float i=id+1,b=hash(i),c=hash(i+233),d=hash(i+71),e=hash(i+9);
+float2 dir=float2(sin(i*2.4),cos(i*2.4));
+float2 x=dir*(1+3.6*b);
+float size=.08+.39*c*c;
+float y=0;
+float t=time;
+if(id<230){
+ float up=smoothstep(.1+d*2,1.8+d*1.9,t);
+ float lift=smoothstep(1+d*2,4.5,t);
+ float2 tower=float2(sin(floor(b*5)*1.257+1.35),cos(floor(b*5)*1.257+1.35))*3.18;
+ if(id>=90)x=lerp(x,tower+dir*.52,smoothstep(.45,2.88,t))*(1-.82*pow(lift,4));
+ size*=id<90?1.07:1.55;
+ if(id<90)lift*=.075;
+ y=up*(.3+lift*(2+3*e))-.6*(1-up);
+ size*=up*(1-smoothstep(4.65,4.92,t));
+}else if(id<470){
+ size=(.016+.104*e*e)*smoothstep(.15,.95,t)*(1-smoothstep(4.7,5,t));
+ y=.28+frac(c+.185*t)*8;
+ x*=.94;
+}else{
+ float age=t-4.79-.86*b;
+ x=pathEnd()*b*.88+dir*(.24+.89*d);
+ if(id<730){
+  size*=.86*smoothstep(-.08,.14,age)*(1-smoothstep(9.05+b*.42,9.95,t));
+  y=size*(.35+e)+.45*pulse((age-.17)*5);
+ }else{
+  size=(.02+.47*pow(e,4))*smoothstep(0,.08,age);
+  float flight=1+1.65*d;
+  float u=saturate(age/flight);
+  x+=dir*(2+7*c)*u;
+  y=.12+u*(1-u)*flight*flight*4.8;
+  size*=1-smoothstep(.77,1,u);
+ }
+}
+item.pos=float3(x.x,y,x.y);
+item.angle=i+min(t,7)*c;
+item.size=max(.00001,size);
+item.color=float3(b,c,d);"
+19 "" 4 0 0 1 0 0 0 0 0 0 0 "float3 r=reflect(-v,n);
+float3 base=float3(.011,.005,.034)*(.4+color.x);
+float rim=pow(1-saturate(dot(n,v)),4);
+float f=mist(p.xy*3+p.z*1.7);
+float seam=pulse((f-.52)*154);
+float power=id<230?smoothstep(1,3,time):((id>=470&&id<730)?1:0);
+float3 lit=float3(.12,.17,.48)*pow(saturate(r.y),6)+violet()*(.13*rim+.25*saturate(-n.y));
+float fissure=(id>=470&&id<730)?pow(saturate(-n.y+.28),3)*(.5+color.y):0;
+return float3(.86,.14,1)*fissure*2.7+base+lit*(.22+.54*color.z)+pink()*power*(seam*.94+.23*rim)*(.4+.6*sin(4*time+id)*sin(4*time+id));"
+27 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+4 "" 1 5 0 1 0 0 0 0 0 0 0 "float3 s=sphere(uv);
+if(id<230)s.y*=1+hash(id+15)*18;
+else {s.y*=2.6;s.xy=turn(s.xy,id);}
+return s;"
+12 "" 2 830 0 1 0 0 0 0 0 0 0 "float i=id+9,b=hash(i),c=hash(i+145),d=hash(i+76);
+float2 dir=float2(sin(i*2.4),cos(i*2.4));
+if(id<230){
+ float u=frac(c+time*(.21+.28*d));
+ float gold=smoothstep(3.55,4.27,time);
+ float2 x=dir*(.12+3.45*b)*(1-.67*gold);
+ item.pos=float3(x.x,9*u,x.y);
+ item.size=(.004+.021*pow(d,4))*sin(u*PI)*(1-smoothstep(4.79,5.12,time));
+ item.color=lerp(pink(),float3(1,.38,.07),gold)*(1+16*d*d);
+}else{
+ float age=time-4.77-.89*b;
+ float2 x=pathEnd()*b+dir*age*(2+8*c);
+ item.pos=float3(x.x,age*(4+d*12)-6*age*age,x.y);
+ item.size=(.012+.065*c*c)*smoothstep(0,.042,age)*(1-smoothstep(.15,.55+.68*d,age));
+ item.color=lerp(float3(1,.26,.026),pink(),step(.19,d))*(7+36*b);
+}
+item.size=max(.00001,item.size);"
+20 "" 4 0 0 1 0 0 0 0 0 0 0 "return color;"
+28 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+37 "" 8 0 0 1 0 0 0 0 0 0 0 "float2 q=(uv-.5)*float2(rightAspect.w,1);
+float wide=step(4.6,time);
+float2 a=q-float2(wide*.202,lerp(.237,.19,wide));
+float scale=lerp(1,1.9,wide);
+a*=scale;
+float t=time;
+float m=mist(a*float2(9,4)+float2(0,time*.35));
+float w=a.x+.019*(m-.5)+.013*sin(a.y*14+t*4);
+float stripe=pow(vn(float2(w*110,t*2)),6);
+float pillar=pulse(w*4)*smoothstep(.06,-.09,a.y)*(1-smoothstep(4.7,5.02,t));
+float3 fog=violet()*pillar*(.04+stripe*.52+.12*m)*(.62+.52*sin(3*t));
+fog+=float3(.125,.049,.12)*pulse(a.y*9)*pulse(a.x*2)*m*(1-smoothstep(4.7,5.6,t));
+fog+=float3(1,.35,.05)*pulse((t-4.23)*2.8)*pulse(a.x*48)*smoothstep(0,-.2,a.y)*(.24+stripe*6);
+float u=travel();
+float2 j=q-lerp(float2(.202,.19),float2(-.30,.30),u);
+float hit=pulse((t-5.31)*3.25);
+fog+=float3(1,.105,.69)*hit*(pulse(length(j)*4)*.79+7*pulse(length(j)*19));
+float2 lane=q-float2(.20,.19);
+float z=saturate(dot(lane,float2(-1.89,.38)));
+float2 off=lane-float2(-.5,.11)*z;
+float plume=pulse(off.x*9)*pulse((off.y+.04)*11)*smoothstep(4.79+z*.87,5.1+z*.87,t)*(1-smoothstep(6,7.8,t));
+fog+=violet()*plume*m*.5;
+fog+=float3(.19,.084,.093)*pulse(a.y*6)*pulse(a.x*1.95)*pow(m,2)*(1-smoothstep(4.6,5.2,t));
+float2 shake=float2(sin(t*73),cos(t*82))*.014*hit;
+float3 sceneColor=inputFrame.SampleLevel(linearClamp,uv+shake,0).rgb;
+return (sceneColor+fog)*saturate(1-.68*dot(q,q));"
+256 "" 9 0 0 0 10 0 .77 1.94 0 2.67 0 0 ""
+257 "" 9 4600 0 0 13 0 -.31 1.96 -2 3.35 -6 0 ""
+-1
+.035 2 1 1 .38 1.2 .55 .71 .06 .04 .16 .13 0 1 .18 1 1 0 .24 .002 .11 .18 0 .5 0 1 0 0
+0
+STAGE 0 "Field and timing"
+STAGE 1 "Grid and shock front"
+STAGE 2 "Plasma shells"
+STAGE 10 "Opposed poles"
+STAGE 18 "Fresnel corona"
+STAGE 26 "Orbs"
+STAGE 3 "Fractured basalt"
+STAGE 11 "Lift and ballistic fall"
+STAGE 19 "Obsidian and veins"
+STAGE 27 "Rock field"
+STAGE 4 "Spark mesh"
+STAGE 12 "Embers and ejecta"
+STAGE 20 "Incandescence"
+STAGE 28 "Spark pass"
+STAGE 37 "Aurora and dust"

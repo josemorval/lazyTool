@@ -1,0 +1,218 @@
+STRATA11 20000 0
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 "" 12 0 0 0 0 0 0 0 0 0 0 "// @help The bodies lead the action. Distant points on each strand respond later than the roots.
+#define STEPS 96
+#define STRANDS 348
+float seed(float id, float salt) {
+    float x = frac((id + 1) * .1031 + salt * .173);
+    x *= x + 33.33;
+    return frac(x * (x + x));
+}
+float pulse(float t) {
+    return smoothstep(2.2, 6.6, t) * (1 - smoothstep(6.6, 8.0, t)) +
+           .68 * smoothstep(11, 13.8, t) * (1 - smoothstep(13.8, 15.1, t));
+}
+float3 heart(int b, float t) {
+    float a = t * PI * .1;
+    float f = pulse(t);
+    float recoil = sin(5 * (t - 8)) * exp(-abs(t - 8) * 1.7);
+    float3 nearBody =
+        float3(-.96 + .47 * f + .13 * recoil, .05 + .25 * sin(2 * a) - .28 * f, .3 * sin(a));
+    float3 farBody = float3(2.05 - .97 * f, -1.16 + .42 * f + .36 * sin(a),
+                            3.3 - 1.42 * f + .45 * sin(2 * a));
+    return b == 0 ? nearBody : farBody;
+}
+float3 swivel(float3 p, int b, float t) {
+    float a = t * PI * .1;
+    p.yz = turn(p.yz, .23 + .24 * sin(a * 2 + b) + .58 * pulse(t));
+    p.xz = turn(p.xz, .4 + .53 * sin(a + b) + b);
+    p.xy = turn(p.xy, -.31 + .3 * cos(a * 2) + .32 * b);
+    return p;
+}
+float3 direction(float i, float salt) {
+    float y = 2 * seed(i, salt) - 1;
+    float a = seed(i, salt + 2) * 2 * PI;
+    return float3(cos(a) * sqrt(1 - y * y), y, sin(a) * sqrt(1 - y * y));
+}"
+8 "" 12 0 0 0 0 0 0 0 0 0 0 "// @help Cubic spans have independent root tangents. The exposed middle bows under slack and rings after a release.
+float3 strand(int i, float u, float t) {
+    int b = i < 175 ? 0 : 1;
+    bool link = i >= 288;
+    if (link)
+        b = 0;
+    int group = i % 7;
+    float bundle = group + 7 * b;
+    float phase = seed(bundle, 12) * 2 * PI + seed(i, 8) * .72;
+    float delay = u * (.9 + seed(i, 18) * 1.35);
+    float clock = t - delay;
+    float a = clock * PI * .1;
+    float force = pulse(clock);
+    float3 center = heart(b, t);
+    float3 radial = normalize(direction(bundle, 1) + .72 * direction(i, 1));
+    float3 root = center + swivel(radial, b, t) * (b == 0 ? .79 : .54);
+    float3 fan = normalize(float3(-1, 1.3, .16));
+    if (group == 1)
+        fan = normalize(float3(.21, 1, -.28));
+    if (group == 2)
+        fan = normalize(float3(1, .32, -.13));
+    if (group == 3)
+        fan = normalize(float3(.84, -1, .3));
+    if (group == 4)
+        fan = normalize(float3(-1, .38, -.2));
+    if (group == 5)
+        fan = normalize(float3(.13, -1, -.38));
+    if (group == 6)
+        fan = direction(i, 9);
+    if (b == 1)
+        fan.x = -fan.x;
+    if (group == 0)
+        fan = normalize(float3(-.92, 1.15, -.38));
+    float3 endPoint = heart(b, clock) + 8 * (fan + direction(i, 7) * .32);
+    if (link)
+        endPoint = heart(1, t) + swivel(direction(i, 23), 1, t) * .56;
+    float3 chord = endPoint - root;
+    float3 bow = direction(bundle, 8) * .82 + direction(i, 8) * (.09 + seed(i, 5) * .57);
+    if (link)
+        bow = direction(i, 8) * (.16 + .51 * seed(i, 16));
+    float3 hinge = swivel(radial, b, clock);
+    float slack = link ? 1.18 + force * .95 : 1.55 - force * .77;
+    float3 tangent = hinge * (2.5 + seed(i, 9) * 2) + .48 * chord;
+    float3 p = lerp(root, endPoint, u * u * (3 - 2 * u)) +
+               u * (1 - u) * ((1 - u) * tangent + u * (-chord));
+    float wave = sin(phase + a * 3 + u * 5) + .46 * cos(phase + 2 * a - u * 8);
+    float kick = pulse(clock - .45) - force;
+    p += sin(PI * u) * slack *
+         (bow + float3(.28 * wave, .23 * sin(phase + a * 2), .46 * wave));
+    p += sin(PI * u) * kick * float3(.32 * cos(phase), .95, .57 * sin(phase));
+    return p;
+}"
+16 "" 16 33756 0 1 1 0 0 0 0 0 0 "// @params Thickness|Pulse speed
+// @help Cache the spine and tangent once per ring. All adjacent tube pieces share the same end points.
+int i = id / (STEPS + 1);
+float u = (id % (STEPS + 1)) / float(STEPS);
+float t = time * k.y;
+Item r;
+r.pos = strand(i, u, t);
+r.color = normalize(strand(i, u + .001, t) - strand(i, u - .001, t));
+r.size = k.x * (.00335 + .0061 * pow(seed(i, 21), 3));
+if (i % 29 == 0)
+    r.size *= 2.6;
+r.angle = seed(i, 25);
+result[id] = r;"
+24 "spines" 14 0 0 0 0 0 0 0 0 0 0 ""
+1 "" 1 5 0 0 0 0 0 0 0 0 0 "// @flat
+// @help Two staggered pentagonal rings and their poles form twenty flat triangular facets.
+int row = (int)round(uv.y * 5);
+if (row == 0)
+    return swivel(float3(0, -1, 0), id, time);
+if (row >= 3)
+    return swivel(float3(0, 1, 0), id, time);
+float a = uv.x * 2 * PI + (row == 1 ? PI / 5 : 0);
+return swivel(float3(.894427 * cos(a), row == 1 ? -.447214 : .447214, .894427 * sin(a)), id,
+              time);"
+9 "" 2 2 0 0 0 0 0 0 0 0 0 "// @help The same pose drives the roots of all attached strands.
+item.pos = heart(id, time);
+item.size = id == 0 ? 1.05 : .77;
+item.angle = 0;"
+17 "" 4 0 0 0.112 0.21 0 0 0 0 0 0 "// @params Reflection|Softbox
+// @help Broad rectangular studio lights appear only on a few facets. Keep the lower planes near black.
+float3 R = reflect(-v, n);
+float window = smoothstep(.04, .44, R.y) * (.24 + .76 * smoothstep(-.8, .6, R.x));
+float strip = pow(saturate(dot(R, normalize(float3(-.8, .37, .45)))), 23);
+float sheen = .0016 + k.x * window + k.y * strip + .007 * pow(1 - saturate(dot(n, v)), 4);
+return sheen * float3(.97, .98, 1);"
+25 "" 5 0 0 0 0 0 0 0 0 0 0 ""
+2 "" 1 8 0 0 0 0 0 0 0 0 0 "// @help Each span sweeps a circular cross section in the local normal plane.
+int i = id / 12;
+int stepId = (id % 12) * 8 + (int)round(uv.y * 8);
+Item r = buf_spines[i * 97 + stepId];
+float3 T = r.color;
+float3 X = normalize(cross(T, abs(T.z) < .94 ? float3(0, 0, 1) : float3(0, 1, 0)));
+float3 Y = cross(X, T);
+float a = uv.x * 2 * PI;
+return r.pos + r.size * (X * cos(a) + Y * sin(a));"
+10 "" 2 4176 0 0 0 0 0 0 0 0 0 "// @help Each wire uses twelve consecutive mesh patches.
+item.size = 1;
+item.pos = 0;
+item.angle = 0;"
+18 "" 4 0 0 0 0 0 0 0 0 0 0 "// @help Approximate a cylindrical reflection with the sampled tangent, independent of the mesh seam.
+int i = id / 12;
+Item r = buf_spines[i * 97 + (id % 12) * 8 + (int)round(uv.y * 8)];
+float3 normal = normalize(p - r.pos + .00001 * v);
+float3 T = r.color;
+float3 L = normalize(float3(-.7, .8, -.25));
+float glint = pow(saturate(1 - abs(dot(normalize(v + L), T))), 10);
+float value = .002 + .041 * r.angle * r.angle + .125 * glint * (.16 + .84 * r.angle);
+float haze = .47 * smoothstep(1, 9, p.z);
+return lerp(value, .57, haze);"
+26 "" 5 0 0 0 0 0 0 0 0 0 0 ""
+3 "" 6 0 0 0 0 0 0 0 0 0 0 "// @help The soft background grades from silver to paper white.
+float2 q = uv - float2(.54, .65);
+return float3(1, .995, .98) * (.94 - .78 * dot(q, q));"
+256 "" 9 0 0 2 6.5 -0.075 0.23 2.38 0 0 0 -0.8 ""
+257 "" 9 3500 0 2 5.93 0.035 0.04 2.42 0 -0.06 0 -0.63 ""
+258 "" 9 6900 0 2 4.76 0.25 0.44 2.35 0.04 -0.2 0 -0.26 ""
+259 "" 9 9000 0 2 5.86 0.24 -0.2 2.17 0.23 -0.42 0.3 0.22 ""
+260 "" 9 12200 0 2 5.72 0.35 -0.41 2.01 0.22 -0.54 1.3 0.92 ""
+261 "" 9 14800 0 2 5.58 0.15 -0.37 2.16 0.29 -0.43 0.68 1.61 ""
+262 "" 9 17400 0 2 6.09 -0.19 0.25 2.26 0.04 -0.19 0.22 -0.72 ""
+263 "" 9 19999 0 2 6.5 -0.075 0.23 2.38 0 0 0 -0.8 ""
+-1
+.48 17 1 1 .04 .98 .56 .6 0 0 0 .1 1 1.04 .18 1 .38 0 .13 .009 .14 .27 0 .5 11 3 .65 0
+0
+STAGE 0 "Attraction"
+STAGE 8 "Cable choreography"
+STAGE 16 "Sample the curves"
+STAGE 24 "Cable spines"
+STAGE 1 "Obsidian"
+STAGE 9 "Paired weights"
+STAGE 17 "Black mirror"
+STAGE 25 "Draw stones"
+STAGE 2 "Swept wire"
+STAGE 10 "Tessellate"
+STAGE 18 "Graphite thread"
+STAGE 26 "Draw wires"
+STAGE 3 "Porcelain sky"
+STAGE 256 "Drift"
+STAGE 257 "Approach"
+STAGE 258 "Contact"
+STAGE 259 "Release"
+STAGE 260 "Crossing"
+STAGE 261 "Aftershock"
+STAGE 262 "Return"
+STAGE 263 "Rest"

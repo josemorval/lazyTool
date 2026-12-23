@@ -1,0 +1,94 @@
+STRATA11 12000 0
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 "" 16 1700 0 2.65 0.042 0 0 0 0 0 0 "// @params Radius|Point size
+// @help Write one complete item per GPU thread. The golden angle distributes points evenly.
+float angle = id * 2.399963 + time * .13;
+float r = k.x * sqrt((id + .5) / count);
+Item seed;
+seed.pos = float3(r * cos(angle), .37 * sin(5 * r - time), r *sin(angle));
+seed.size = k.y;
+seed.angle = angle;
+seed.color = lerp(float3(1, .24, .02), float3(.98, .85, .23), r / k.x);
+result[id] = seed;"
+8 "seeds" 14 0 0 0 0 0 0 0 0 0 0 ""
+16 "" 3 0 0 0 0 0 0 0 0 0 0 "// @help Changes after Store affect only the top layer. The saved buffer stays untouched.
+item.pos.y += .62;"
+24 "" 1 7 0 0 0 0 0 0 0 0 0 "// @help The same unit sphere is scaled by every Item. Inspect the mesh with F3.
+return sphere(uv);"
+32 "" 5 0 0 0 0 0 0 0 0 0 0 ""
+1 "seeds" 15 0 0 0 0 0 0 0 0 0 0 ""
+9 "" 3 0 0 0.82 0.15 0 0 0 0 0 0 "// @params Scale|Phase
+// @help Recover the original wave from A2. Reflect it and exchange the warm and cool channels.
+item.pos.y = -.65 - item.pos.y;
+item.pos.xz = turn(item.pos.xz, k.y);
+item.color = item.color.zyx;
+item.size *= k.x;"
+17 "" 1 8 0 0 0 0 0 0 0 0 0 "// @help The same unit sphere is scaled by every Item. Inspect the mesh with F3.
+return sphere(uv);"
+25 "" 5 0 0 0 0 0 0 0 0 0 0 ""
+2 "" 16 85 0 0 0 0 0 0 0 0 0 "// @help Random access to the named buffer allows a different output count. Pick every 20th seed.
+Item seed = buf_seeds[id * 20];
+seed.color = float3(.17, .18, .21);
+result[id] = seed;"
+10 "" 13 4 0 0 0 0 0 0 0 0 0 "// @help Use the same offset and rotation as B2 to connect corresponding points.
+float3 upper = item.pos + float3(0, .62, 0);
+float3 lower = float3(item.pos.x, -.65 - item.pos.y, item.pos.z);
+lower.xz = turn(lower.xz, args[9].y);
+width = .85;
+light = item.color;
+return lerp(upper, lower, u);"
+7 "" 6 0 0 0 0 0 0 0 0 0 0 "// @help Mix a dark horizon and a cool halo in normalized screen space.
+float2 q = uv - float2(.48, .43);
+return float3(.003, .005, .014) + float3(.024, .045, .086) * exp(-9 * dot(q, q));"
+256 "" 9 0 0 2 6 0.17 2.45 2.2 0 0 0 0 ""
+-1
+0 0 1 1 .37 .83 .52 .72 0 0 0 .28 0 1 .18 1 1 0 .21 .008 .13 0 0 .5 0 1 0 0
+0
+STAGE 0 "Sunflower kernel"
+STAGE 8 "Save seeds"
+STAGE 16 "Lift originals"
+STAGE 24 "Round mesh"
+STAGE 32 "Draw copies"
+STAGE 1 "Recall seeds"
+STAGE 9 "Invert wave"
+STAGE 17 "Round mesh"
+STAGE 25 "Draw copies"
+STAGE 2 "Read pairs"
+STAGE 10 "Connect layers"
+STAGE 7 "Midnight"
+STAGE 256 "View"

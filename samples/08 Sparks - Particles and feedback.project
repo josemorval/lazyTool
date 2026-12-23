@@ -1,0 +1,83 @@
+STRATA11 12000 0
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 "" 18 2100 0 5 5.4 0.95 0.03 0 0 0 0 "// @params Gravity|Launch|Spread|Radius
+// @help Recycle by age. angle stores age in seconds. Use a randomized starting age on reset.
+float lifetime = 2 * k.y / max(.1, k.x);
+item.angle = reset ? hash(id + 17) * lifetime : frac((item.angle + dt) / lifetime) * lifetime;
+float age = item.angle;
+float a = 6.283 * hash(id) + .66 * (time - age);
+float speed = k.z * (.18 + hash(id + 51));
+item.pos =
+    float3(cos(a) * speed * age, age *(k.y - .5 * k.x * age) - 1.4, sin(a) * speed * age);
+item.size = k.w * (1 - age / lifetime);
+item.color = lerp(float3(4, 1.16, .14), float3(.12, .45, 1.1), age / lifetime);"
+8 "" 13 6 0 2.2 0.065 0 0 0 0 0 0 "// @params Width|Shutter
+// @help Approximate short motion streaks from the current velocity. Clamp at birth.
+float age = item.angle;
+float3 velocity = float3(item.pos.x / max(age, .001), args[0].y - args[0].x * age,
+                         item.pos.z / max(age, .001));
+light = item.color * (1 - u);
+width = k.x * item.size * 32;
+return item.pos - velocity * min(age, k.y) * u;"
+1 "" 1 6 0 0 0 0 0 0 0 0 0 "// @help The same unit sphere is scaled by every Item. Inspect the mesh with F3.
+return sphere(uv);"
+9 "" 17 540 0 0.24 0.39 0 0 0 0 0 0 "// @params Flow|Rise
+// @help Here position itself is persistent. Rewinding repopulates the entire volume.
+if (reset || item.pos.y > 2) {
+    item.pos =
+        float3(7 * hash(id) - 3.5, reset ? 4 * hash(id + 11) - 2 : -2, 4 * hash(id + 35) - 2);
+    item.angle = 6.28 * hash(id + 3);
+}
+item.pos += dt * float3(k.x * sin(time + item.angle), k.y, .15 * cos(time + item.angle));
+item.color = float3(.54, .18, .04);
+item.size = .012;"
+17 "" 5 0 0 0 0 0 0 0 0 0 0 ""
+7 "" 6 0 0 0 0 0 0 0 0 0 0 "// @help Mix a dark horizon and a cool halo in normalized screen space.
+float2 q = uv - float2(.48, .43);
+return float3(.003, .005, .014) + float3(.024, .045, .086) * exp(-9 * dot(q, q));"
+256 "" 9 0 0 2 6.7 0.2 0.3 2.4 0 0 0 0 ""
+-1
+0 0 1 1 .37 .83 .52 .72 0 0 0 .28 0 1 .18 1 1 0 .21 .008 .13 0 0 .5 0 1 0 0
+0
+STAGE 0 "Dust fountain"
+STAGE 8 "Spark tails"
+STAGE 1 "Round mesh"
+STAGE 9 "Drifting embers"
+STAGE 17 "Draw copies"
+STAGE 7 "Midnight"
+STAGE 256 "View"

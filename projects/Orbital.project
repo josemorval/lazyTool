@@ -1,0 +1,261 @@
+STRATA11 27350 4
+1 0 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+4 1 0.349999994 0.5 1
+5 0 1 0.5 1
+5 1 1 0.5 1
+5 2 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 3 1 0.5 1
+5 4 1 0.5 1
+5 5 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+4 1 0.519999981 0.5 1
+1 0 1.08000004 0.5 1
+5 6 1 0.5 1
+5 7 1 0.5 1
+5 8 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+3 0 0.140000001 0.0599999987 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 9 1 0.5 1
+5 10 1 0.5 1
+0 0 1 0.5 1
+1 1 2.79999995
+1 9.19999981 3.4000001
+1 18 4
+1 23.5 2.5
+0 "" 1 64 0 0.239999995 0 0 0 0 0 0 0 "return sphere(uv);"
+8 "" 11 0 0 1 1 1 1 0 0 0 0 "// @help Advance the bodies at fixed intervals. The first vector stores position and radius. The second stores velocity and contact data.
+float pbdRand(float2 q) {
+    float3 a = frac(q.xyx * float3(.1031, .103, .0973));
+    a += dot(a, a.yzx + 33.33);
+    return frac((a.x + a.y) * a.z);
+}
+// ORBITAL. One workgroup owns the whole contact island. A frame stores
+// position/radius and velocity/impact so random seeks only need a buffer read.
+struct Body {
+    float4 pr;
+    float4 vi;
+};
+RWStructuredBuffer<Body> trajectory : register(u1);
+StructuredBuffer<Body> states : register(t8);
+Buffer<float2> drive : register(t5);
+#define BALLS 48
+#define HZ 90
+groupshared float4 predicted[BALLS];
+groupshared float3 speed[BALLS];
+
+float massInv(float radius) {
+    return rcp(.012 + radius * radius * radius);
+}
+
+[numthreads(BALLS, 1, 1)]
+void solveCS(uint id : SV_GroupIndex) {
+    uint first = (uint)passData.x;
+    float3 seed = float3(pbdRand(id + 17), pbdRand(id + 51), pbdRand(id + 123));
+    float side = (id & 1) ? 1 : -1;
+    Body b;
+    if (first == 0) {
+        float3 lattice = float3(side * (2.45 + (id / 2) % 3 * 1.24),
+                                ((id / 6) % 4 - 1.5) * 1.17, (id / 24 - .5) * 1.31);
+        float radius = id < 2 ? .55 : .105 + .36 * seed.x * seed.x;
+        b.pr = float4(lattice + (seed - .5) * .11, radius);
+        b.vi = float4((seed.yzx - .5) * .56, 0);
+        trajectory[id] = b;
+    } else
+        b = trajectory[first * BALLS + id];
+    float im = massInv(b.pr.w);
+    [loop] for (uint stepIndex = first + 1; stepIndex <= (uint)passData.y; stepIndex++) {
+        float t = stepIndex / (float)HZ;
+        float2 control = drive[stepIndex] * pbdParams.xy;
+        float3 pos = b.pr.xyz;
+        float3 v = b.vi.xyz;
+        // Two moving attraction centres draw apart, then converge again.
+        float split = 2.65 * (smoothstep(5, 8, t) - smoothstep(9, 11.8, t)) +
+                      2.15 * (smoothstep(14, 17, t) - smoothstep(18, 21, t));
+        float3 axis = normalize(float3(cos(.29 * t), .46 * sin(.63 * t), sin(.29 * t)));
+        float3 goal = side * axis * split * pbdParams.z;
+        float3 d = goal - pos;
+        float3 current = cross(axis, pos) * .47 +
+                         float3(sin(1.7 * t + id), cos(t * 1.9 + id), sin(t + id * 3)) * .67;
+        v += (control.x * 3.35 * d * rsqrt(dot(d, d) + .64) + current * pbdParams.w -
+              v * .43) /
+             HZ;
+        v *= min(1, 6 / max(.001, length(v)));
+        float3 p = pos + v / HZ;
+        speed[id] = v;
+        float3 bounce = 0;
+        float hit = b.vi.w * .94;
+        [loop] for (int iteration = 0; iteration < 10; iteration++) {
+            predicted[id] = float4(p, b.pr.w);
+            GroupMemoryBarrierWithGroupSync();
+            float3 correction = 0;
+            [loop] for (uint j = 0; j < BALLS; j++) {
+                float4 other = predicted[j];
+                float3 n = p - other.xyz;
+                float r = b.pr.w + other.w;
+                float ds = dot(n, n);
+                if (j != id && ds < r * r) {
+                    float len = sqrt(max(ds, 1e-10));
+                    n /= len;
+                    float weight = im / (im + massInv(other.w));
+                    correction += n * ((r - len) * weight);
+                    if (iteration == 0) {
+                        float approach = max(0, dot(speed[j] - v, n));
+                        hit = max(hit, saturate(approach * .48));
+                        bounce += weight * n *
+                                  max(0, approach * (1 + min(.92, .62 * control.y)) -
+                                             (r - len) * HZ);
+                    }
+                }
+            }
+            GroupMemoryBarrierWithGroupSync();
+            p += correction * .82;
+        }
+        b.pr.xyz = p;
+        b.vi = float4((p - pos) * HZ + bounce, hit);
+        // Keep both float4 channels for scrubbing and interpolation.
+        trajectory[stepIndex * BALLS + id] = b;
+        GroupMemoryBarrierWithGroupSync();
+    }
+}
+
+Body sampleBody(uint i) {
+    i %= BALLS;
+    float t = eyeTime.w * HZ;
+    uint k = (uint)t * BALLS + i;
+    Body b = states[k], next = states[k + BALLS];
+    b.pr = lerp(b.pr, next.pr, frac(t));
+    b.vi = lerp(b.vi, next.vi, frac(t));
+    return b;
+}"
+16 "" 2 48 0 1 0 0 0 0 0 0 0 "// @params Radius scale
+// @help Read the interpolated simulated body and transfer its center, radius and contact information to the instance.
+Body b = sampleBody(id);
+item.pos = b.pr.xyz;
+item.size = b.pr.w * k.x;"
+24 "" 4 0 0 180 0 0 0 0 0 0 0 "// @help Combine a view-dependent reflection with the sphere tint. Change the highlight independently of the geometry.
+Body body = sampleBody(id);
+n = normalize(p - body.pr.xyz);
+float3 l = solar(), r = reflect(-v, n);
+float occlusion = 0, light = 1;
+[loop] for (uint j = 0; j < BALLS; j++) if (j != id) {
+    float4 sphere = sampleBody(j).pr;
+    float3 d = sphere.xyz - p;
+    float ds = max(dot(d, d), .0001);
+    occlusion += saturate(dot(n, d) * rsqrt(ds)) * sphere.w * sphere.w / ds;
+    float forward = dot(l, d);
+    if (forward > 0)
+        light *= smoothstep(sphere.w - .014, sphere.w + .03 * forward,
+                            sqrt(max(0, ds - forward * forward)));
+}
+float3 tint = id % 7 == 0   ? float3(.95, .39, .095)
+              : id % 4 == 0 ? float3(.08, .27, .39)
+                            : float3(.72, .83, .94);
+float fresnel = pow(1 - saturate(dot(n, v)), 4);
+float3 env = atmosphere(r);
+float3 c = env * lerp(tint, 1, fresnel) * (.63 + .45 * fresnel);
+c += tint * (.036 + .22 * saturate(n.y * .5 + .5));
+float spec = pow(saturate(dot(r, l)), k.x);
+c +=
+    float3(1, .61, .27) * controls.w * light * (spec * 12 + tint * saturate(dot(l, n)) * .43);
+c *= exp(-1.35 * occlusion);
+c += float3(1, .28, .05) * body.vi.w * (.065 + .36 * fresnel);
+return min(c, 30);"
+32 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+48 "" 6 0 0 0.519999981 0 0 0 0 0 0 0 "// @help Reconstruct the background behind the spheres using normalized screen coordinates.
+float2 q = (uv * 2 - 1) * float2(rightAspect.w, -1) / forwardLens.w;
+float3 dir = normalize(forwardLens.xyz + q.x * rightAspect.xyz + q.y * upFocus.xyz);
+return atmosphere(dir) * k.x;"
+56 "" 12 0 0 1 0 0 0 0 0 0 0 "// @help Define shared noise and lighting functions for the orbit material and backdrop.
+float rnd(float2 q) {
+    float3 a = frac(q.xyx * float3(.1031, .103, .0973));
+    a += dot(a, a.yzx + 33.33);
+    return frac((a.x + a.y) * a.z);
+}
+
+float field(float2 p) {
+    float2 i = floor(p), u = frac(p);
+    u = u * u * (3 - 2 * u);
+    return lerp(lerp(rnd(i), rnd(i + float2(1, 0)), u.x),
+                lerp(rnd(i + float2(0, 1)), rnd(i + 1), u.x), u.y);
+}
+float3 solar() {
+    return normalize(
+        float3(-.34 + .16 * sin(.21 * eyeTime.w), .128 + .056 * sin(.3 * eyeTime.w), 1));
+}
+
+float cloudField(float2 q) {
+    float a = 0, w = .5;
+    [unroll] for (int k = 0; k < 6; k++) {
+        a += w * field(q);
+        q = mul(float2x2(1.68, -1.23, 1.23, 1.68), q) + 3.6;
+        w *= .52;
+    }
+    return a;
+}
+
+float3 atmosphere(float3 dir) {
+    float3 l = solar();
+    float mu = dot(dir, l);
+    float h = abs(dir.y);
+    float air = effects.x / (.045 + h);
+    float3 trans = exp(-air * float3(.042, .083, .176));
+    float rayleigh = .75 * (1 + mu * mu);
+    float mie = .012 / pow(max(.018, 1.028 - mu), 1.46);
+    float3 dusk = float3(1, .46, .17);
+    float3 horizon =
+        lerp(float3(.67, .38, .22), float3(.42, .56, .7), smoothstep(.0, .32, h));
+    float3 skyColor =
+        lerp(float3(.027, .095, .21), horizon, exp(-h * 5.3 / max(.04, effects.x))) +
+        (1 - trans) * rayleigh * float3(.07, .17, .36);
+    float3 glowSky = dusk * (mie + 24 * smoothstep(.99968, .99991, mu)) * controls.w;
+    // Two wind-sheared cloud decks above and below the swarm.
+    float2 q = dir.xz / (h + .068) * .85 + eyeTime.w * float2(.041, -.017);
+    q += float2(0, step(dir.y, 0) * 41);
+    float warp = field(q * .84 + float2(.21, 0));
+    q += .4 * float2(warp, field(q * 1.7));
+    float cover = cloudField(q);
+    float density =
+        smoothstep(.38, .72, cover + .13 * (controls.z - 1)) * saturate(controls.z * 2);
+    float edge = saturate((cover - cloudField(q + l.xz * .19)) * 5 + .48);
+    float3 cloud = lerp(float3(.092, .13, .21), float3(.73, .59, .51), edge);
+    cloud += dusk * pow(saturate(mu), 10) * (.28 + 1.6 * edge) * controls.w;
+    float deck = density * smoothstep(.008, .11, h);
+    float cirrus = cloudField(q * float2(1.7, 4.2) - eyeTime.w * .026);
+    skyColor += smoothstep(.48, .84, cirrus) * float3(.085, .084, .093);
+    float3 c = lerp(skyColor, cloud, deck) + glowSky * exp(-deck * 3.8);
+    return c * (dir.y < 0 ? .48 + .52 * exp(-h * 6) : 1);
+}"
+256 "" 9 0 0 0 4.34424925 -0.208681762 -0.689999998 2.11999989 -2.20000005 -0.649999976 0 -0.610000014 ""
+257 "" 9 1640 0 0 9.00055599 0.0111106541 -1.85000002 1.96000004 0 0 0 -0.610000014 ""
+258 "" 9 3360 0 0 3.55308318 0.741601467 0.119999997 2.38000011 0 0 0 -1.08000004 ""
+259 "" 9 4990 0 0 8.06225777 -0.519146085 1 2.22000003 0 0 0 -0.610000014 ""
+260 "" 9 7740 0 0 8.38525486 0.179853499 -1.36000001 2.25999999 0 0 0 -0.610000014 ""
+261 "" 9 15500 0 0 0.800000012 0 10.2 1.19 0 0 0 -0.610000014 ""
+262 "" 9 20000 0 0 5.71401787 0.070060581 -0.850000024 1.87 0 0 0 -0.610000014 ""
+-1
+0.83 17 1 1.75 0.319999993 0.920000017 0.550000012 0.709999979 0.82 1.12 1 0.280000001 0 1 0.180000007 1 1 0 0.239999995 0.0179999992 0.180000007 0.180000007 0 0.391000003 14 3 1 1.65
+0
+STAGE 0 "Ball mesh"
+STAGE 8 "Orbital solver"
+STAGE 16 "Read motion"
+STAGE 24 "Ball finish"
+STAGE 32 "Draw balls"
+STAGE 48 "Backdrop"
+STAGE 56 "Light helpers"

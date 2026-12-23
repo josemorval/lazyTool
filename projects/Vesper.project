@@ -1,0 +1,100 @@
+STRATA11 27350 3
+1 0 1 0.5 1
+1 0 1 0.5 1
+1 0 0.579999983 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+4 1 0.400000006 0.5 1
+5 0 1 0.5 1
+5 1 1 0.5 1
+5 2 1 0.5 1
+1 0 0.579999983 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 3 1 0.5 1
+5 4 1 0.5 1
+5 5 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+4 1 0.550000012 0.5 1
+3 0 0.280000001 0.104999997 1
+5 6 1 0.5 1
+5 7 1 0.5 1
+5 8 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 9 1 0.5 1
+5 10 1 0.5 1
+0 0 1 0.5 1
+1 2.20000005 4
+1 11 3.5
+1 19 6
+0 "" 1 44 0 0.0419999994 0 0 0 0 0 0 0 "float3 q = torus(uv, k.x).xzy;
+q.xy = turn(q.xy, .03 * sin(time + id));
+return q;"
+1 "" 1 16 0 1 0 0 0 0 0 0 0 "return sphere(uv);"
+2 "" 7 0 0 1 0 0 0 0 0 0 0 "return .07 + .93 * pow(.5 + .5 * cos(uv.y * 12.566), 18);"
+8 "" 2 68 0 0.164000005 1.24000001 0.819999993 0 0 0 0 0 "// @help Normalize the instance ID to distribute rings along the animated path.
+float f = (float)id / (count - 1);
+float a = f * 6.283 + time * .35;
+item.pos = float3(sin(a) * k.z, cos(a * 1.6) * .52, (f - .5) * k.x * count);
+item.angle = .32 * cos(a);
+item.size = k.y * (.84 + .19 * sin(4 * a + time * controls.x));
+item.color = lerp(float3(.04, .44, .61), float3(1, .27, .055), smoothstep(.42, .64, f));"
+9 "" 10 0 0 1 0 0 0 0 0 0 0 ""
+10 "" 6 0 0 1 0 0 0 0 0 0 0 "// @help Distance from the center controls the background falloff. Change the two colors to isolate the silhouette.
+float2 q = uv - .5;
+float stars = step(.998, hash(dot(floor(uv * 600), float2(1, 731))));
+return float3(.003, .007, .015) + float3(.032, .086, .14) * exp(-6 * length(q + .24)) +
+       stars * .17;"
+16 "" 3 0 0 0.449999988 0 0 0 0 0 0 0 "item.pos.y += k.x * sin(item.pos.z * .65 + time * .66) * controls.y;
+item.pos.x += .22 * cos(item.pos.z * 1.7 - time);"
+17 "" 3 0 0 0.0520000011 0 0 0 0 0 0 0 "float a = id * 2.39 + time * .42;
+item.pos.xy += float2(cos(a), sin(a)) * item.size * 1.44;
+item.size = k.x * (.45 + hash(id));"
+18 "" 8 0 0 1 0 0 0 0 0 0 0 "// @help Sample the rendered scene before the final grade. Lower the fringe to keep color channels aligned.
+float2 q = uv - .5;
+return color * saturate(1 - dot(q, q) * k.x) * controls.w;"
+24 "" 4 0 0 1.14999998 0 0 0 0 0 0 0 "// @help Use the view direction and normal to move the highlight as the camera travels past the rings.
+float3 r = reflect(-v, n);
+float3 L = normalize(float3(-.2, .7, -.6));
+float spec = pow(saturate(dot(L, r)), 56);
+float rim = pow(1 - saturate(dot(n, v)), 3);
+float band = image.SampleLevel(linearClamp, uv, 0).x;
+float glow = pow(.5 + .5 * cos(id * .34 - time * 2), 14);
+return color * (.09 + .55 * rim + band * (.28 + 3 * glow) * effects.x) + spec * k.x * 3 +
+       float3(.65, .86, 1) * rim * .2;"
+25 "" 4 0 0 1 0 0 0 0 0 0 0 "// @help Combine a view-dependent reflection with the sphere tint. Change the highlight independently of the geometry.
+return color * (.2 + pow(saturate(dot(n, v)), 2) * 4) * controls.z;"
+32 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+33 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+256 "" 9 0 0 0 10 0.360000014 1.79999995 2 0 0 0 0 ""
+257 "" 9 4900 0 0 6.6500001 0.0839999989 0.0799999982 1.77999997 0 0 0 0 ""
+258 "" 9 9800 0 0 9 1.44000006 2 1.97000003 0 0 0 0 ""
+259 "" 9 15400 0 0 4.69999981 2.0999999 1.5 2.25 0 0 0 0 ""
+260 "" 9 20700 0 0 11 2.63000011 -1.70000005 2.04999995 0 0 0 0 ""
+-1
+1 13 1 1 0.319999993 0.920000017 0.550000012 0.709999979 1 1 1 0.280000001 0 1 0.180000007 1 1 0 0.239999995 0.0179999992 0.180000007 0.180000007 0 0.391000003 0 1 0 0
+0
+STAGE 0 "Torus mesh"
+STAGE 1 "Ball mesh"
+STAGE 2 "Stripe mask"
+STAGE 8 "Ring array"
+STAGE 9 "Reuse array"
+STAGE 10 "Sky gradient"
+STAGE 16 "Ring motion"
+STAGE 17 "Ball motion"
+STAGE 18 "Lens finish"
+STAGE 24 "Metal finish"
+STAGE 25 "Ball finish"
+STAGE 32 "Draw rings"
+STAGE 33 "Draw balls"

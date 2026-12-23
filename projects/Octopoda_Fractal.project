@@ -1,0 +1,243 @@
+STRATA11 12750 0
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 "" 12 0 0 1 0 0 0 0 0 0 0 "
+// Nodes 0..3 are roots. Each following pair belongs to (node-4)/2.
+// Compose similarities from root to leaf, including the parent's current growth.
+struct Branch {float3 base; float angle,scale,coverage;};
+float phaseOf(uint i){return time*(1.48+.18*sin(2*i))+2.7*i;}
+float life(uint i){
+    if(i<2) return 1;
+    if(i<4) return .68+.32*sin(time*1.71+3*i);
+    float t=frac(time*args[8].y*(.19+.037*sin(i*3.1))+i*.38197);
+    return smoothstep(.02,.23,t)*(1-smoothstep(.72,.96,t));
+}
+float3 pathAt(uint i,float s,Branch b){
+    float phase=phaseOf(i);
+    // Young spirals unfurl from the parent, with less winding near the tip.
+    if(i>=4) s*=.61+.39*sqrt(b.coverage);
+    float u=abs(s),a=u+.59*sin(phase-.46*u)*smoothstep(0,3,u);
+    float r=exp(-.211*(sqrt(u*u+.3)-sqrt(.3)));
+    float2 q=float2(1-r*cos(a),r*sin(a));
+    q.y*=1+.15*sin(phase*.8);
+    if(i>=4 && i%2) q.x=-q.x;
+    float dz=r*(.18*sin(phase+.85*s)+.09*sin(s*1.3-phase));
+    if(i>=4) dz+=(i%3==0?-.41:.38)*(1-exp(-u))-.09*sin(phase);
+    return b.base+float3(turn(q*sign(s),b.angle),dz)*b.scale;
+}
+float3 compose(float3 p){
+    // Ease the outermost tendrils back inside the frame.
+    float2 excess=max(0,abs(p.xy)-float2(3.43,1.66));
+    p.xy-=sign(p.xy)*excess*excess/(excess+float2(1.05,.93));
+    p.y*=.94;
+    return p;
+}
+Branch tree(uint node){
+    uint depth=node<4?0:(node<12?1:2);
+    uint root=((node+4)>>depth)-4;
+    float side=root%2?1:-1,phase=phaseOf(root);
+    float g=life(root);
+    Branch b;
+    b.base=float3(side*(root<2?1.12+.16*sin(phase):2.44),.21*sin(phase*.71),root<2?-1.05+side*.53:.66);
+    b.scale=(root<2?1.08+.07*sin(phase):1.02)*sqrt(g);
+    b.angle=root<2?side*(1.12+1.15*sin(phase*.76))+.21*sin(phase+2):1.55+.87*cos(phase*.7);
+    b.coverage=g;
+    [loop] for(uint j=0;j<depth;j++){
+        uint child=((node+4)>>(depth-j-1))-4;
+        uint parent=(child-4)/2;
+        float dir=child%2?1:-1;
+        float s=parent<4?dir*1.40:(child%2?3.7:1.55);
+        float3 anchor=pathAt(parent,s,b);
+        float2 t=pathAt(parent,s+.02,b).xy-pathAt(parent,s-.02,b).xy;
+        float grow=life(child);
+        b.angle=atan2(t.y,t.x+1e-7)-PI*.5+dir*(.59+.42*sin(phaseOf(child)));
+        // Bend outward shoots along the boundary of the composition.
+        float2 heading=turn(float2(-dir,0),b.angle);
+        float edge=smoothstep(.92,1.94,abs(anchor.y));
+        heading.y-=sign(anchor.y)*edge*.85;
+        b.angle=atan2(heading.y,heading.x+1e-6)+(dir>0?PI:0);
+        b.base=anchor;
+        b.scale*=clamp(args[8].x,0,.83)*sqrt(grow)*(1-.26*edge);
+        b.coverage*=grow;
+    }
+    return b;
+}
+float station(uint i,float u){return i<4?18*u-9:9*u;}
+uint cupArm(uint i){return i<288?i/72:4+(i-288)/36;}
+float cupStation(uint i){return i<288?((i%72)/2-17.5)*.47+(i%2)*.08:.56+((i%36)/2)*.47+(i%2)*.08;}
+float cupRoll(uint i){return i%2==0?-.42:.42;}
+struct Arm {float3 p,T,N,B; float r;};
+Arm frameAt(uint i,float s){
+    float x=(i<4?s+9:s)*12;
+    uint j=min((uint)max(0,x),i<4?215u:107u);
+    uint base=i*217+j;
+    Item a=buf_spines[base],b=buf_spines[base+1];
+    float u=x-j;
+    Arm f;
+    f.p=lerp(a.pos,b.pos,u);
+    f.T=normalize(lerp(a.color,b.color,u)+float3(1e-7,0,0));
+    float3 side=normalize(cross(f.T,float3(0,0,-1))+float3(0,1e-8,0));
+    float roll=1.12*sin(.75*s+1.97*time+3*i)+.52*sin(.37*s-time);
+    f.N=side*sin(roll)+cross(side,f.T)*cos(roll);
+    f.B=cross(f.T,f.N);
+    f.r=lerp(a.size,b.size,u);
+    return f;
+}
+// Interleaved gradient noise locked to display pixels. Use the same threshold
+// through the front and back faces of the sweep and its suckers.
+void coverageTest(float3 p,float coverage){
+    float3 d=p-eyeTime.xyz;
+    float2 xy=float2(dot(d,rightAspect.xyz),dot(d,upFocus.xyz));
+    float2 pixel=floor(360*forwardLens.w*xy/dot(d,forwardLens.xyz));
+    float threshold=frac(52.982*frac(dot(pixel,float2(.06711056,.00583715))));
+    clip(coverage-threshold-.00001);
+}
+float3 pigment(float3 n,float3 v,float2 uv,uint id,bool cup) {
+uint arm=cup?cupArm(id):id/6;
+float s=cup?cupStation(id):station(arm,((id%6)+uv.x)/6);
+float band=.5+.5*cos(s*.81+arm*2.7+time*1.47);
+float3 skin=lerp(float3(.165,.001,.017),float3(.99,.156,.003),band*band);
+float blush=smoothstep(.15,.92,sin(s*1.29-arm+time));
+skin=lerp(skin,float3(.64,.164,.183),.61*blush);
+if(cup){
+    skin=lerp(skin,float3(.94,.49,.38),smoothstep(.32,.54,uv.y)*(.14+.69*band));
+    skin=lerp(skin,float3(.166,.009,.003),smoothstep(.81,.914,uv.y));
+}
+float3 l=suns[0].dir.xyz;
+float g=saturate(dot(n,normalize(l+v)));
+float rim=saturate(dot(n,normalize(suns[1].dir.xyz+v)));
+float spec=.44*pow(rim,90)+.116*pow(g,26)+1.65*pow(g,195);
+float2 st=cup?float2(uv.x*86,uv.y*19):float2(s*84,uv.y*173);
+float2 cell=frac(st)-.5;
+float aa=1-smoothstep(.35,1.4,length(fwidth(st)));
+float pore=aa*exp(-9*dot(cell,cell));
+float fleck=sin(s*16+3*sin(s*13)+4*PI*uv.y);
+skin*=arm<4?1:float3(.88,.65,.76);
+return skin*(.64+.03*fleck-.09*pore)+float3(.59,.79,1)*spec*(1-.66*pore);
+}
+"
+1 "" 1 36 0 1 0 0 0 0 0 0 0 "uint arm=id/6; float s=station(arm,((id%6)+uv.x)/6);
+Arm f=frameAt(id/6,s);
+float a=uv.y*2*PI;
+float r=f.r*sqrt(saturate((9-abs(s))*5));
+return f.p+r*(f.N*cos(a)+f.B*sin(a));"
+9 "" 2 168 0 1 0 0 0 0 0 0 0 "item.pos=0; item.size=1; item.angle=0; item.color=1;"
+17 "" 4 0 0 1 0 0 0 0 0 0 0 "coverageTest(p,buf_spines[(id/6)*217].angle); return pigment(n,v,uv,id,false);"
+25 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+2 "" 1 20 0 1 0 0 0 0 0 0 0 "Item pose=buf_poses[id];
+float3 axis=pose.color;
+float3 tangent=float3(1-axis.x*axis.x/(1-axis.z),-axis.x*axis.y/(1-axis.z),axis.x);
+float s=cupStation(id);
+float3 rim=tangent*cos(2*PI*uv.x)+cross(axis,tangent)*sin(2*PI*uv.x);
+// Hermite interpolation through the foot, stem, rolled rim and bowl
+static const float2 profile[13]={
+float2(.56,.68),float2(.49,.90),float2(.36,1.10),float2(.36,1.25),
+float2(.408,1.36),float2(.41,1.425),float2(.36,1.465),float2(.308,1.43),
+float2(.29,1.37),float2(.23,1.33),float2(.15,1.28),float2(.126,1.07),float2(0,1.03)};
+float x=uv.y*12;
+int j=min(11,(int)x);
+float2 a=profile[j],b=profile[j+1];
+float2 d=.5*(b-profile[max(0,j-1)]),e=.5*(profile[min(12,j+2)]-a);
+float u=x-j;
+float2 q=lerp(a,b,u*u*(3-2*u))+u*(1-u)*((1-u)*d-u*e);
+return pose.pos+pose.size*(axis*(.88*q.y+.10)+rim*q.x*pose.angle*(1.06+.20*cos(s*2.7+id%2*PI)));"
+10 "" 2 1152 0 1 0 0 0 0 0 0 0 "item.pos=0; item.size=1; item.angle=0; item.color=1;"
+18 "" 4 0 0 1 0 0 0 0 0 0 0 "coverageTest(p,buf_spines[cupArm(id)*217].angle); return pigment(n,v,uv,id,true);"
+26 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+3 "" 6 0 0 1 1 0 0 0 0 0 0 "// @params Sky light|Falloff
+float2 q=(uv-float2(-.04,.05))*float2(2.42,1.52);
+float glow=k.x*exp(-k.y*dot(q,q));
+return float3(.005,.012,.026)*glow+float3(.0006,.00039,.00075)*(1-uv.x);"
+11 "" 25 10 0 -36 45 1.86 1 .94 .96 1 2.4 ""
+19 "" 25 10 0 116 32 .67 1 .86 .87 1 1.3 ""
+27 "" 26 0 0 .85 1.3 1.2 2 0 0 0 0 ""
+8 "" 16 6076 0 .63 1 .44 0 0 0 0 0 "// @params Branch scale|Growth speed|Dither range
+uint i=id/217;
+Branch b=tree(i);
+float s=(id%217)/12.0-(i<4?9:0);
+Item a;
+a.pos=compose(pathAt(i,s,b));
+float3 d=compose(pathAt(i,s+.01,b))-compose(pathAt(i,s-.01,b));
+a.color=normalize(d+float3(1e-7,0,0));
+a.size=(i<4?1:.64+.36*b.coverage)*b.scale*(i<4?.38:.295)*exp(-.249*(sqrt(s*s+.6)-.775));
+a.angle=i<4?1:smoothstep(.001,max(.002,args[8].z),b.coverage);
+result[id]=a;"
+16 "spines" 14 0 0 1 0 0 0 0 0 0 0 ""
+24 "" 16 1152 0 1 0 0 0 0 0 0 0 "float s=cupStation(id);
+Arm f=frameAt(cupArm(id),s);
+float angle=cupRoll(id);
+float3 axis=f.N*cos(angle)+f.B*sin(angle);
+// Shorten the footprint on the inside of a tight bend.
+float3 bend=frameAt(cupArm(id),s+.04).T-frameAt(cupArm(id),s-.04).T;
+float fit=clamp(1-4.3*dot(axis,bend),.66,1.08);
+Item pose; pose.pos=f.p; pose.color=axis; pose.size=f.r; pose.angle=fit; result[id]=pose;"
+32 "poses" 14 0 0 1 0 0 0 0 0 0 0 ""
+7 "" 36 0 0 1 0 0 0 0 0 0 0 ""
+15 "" 29 0 0 .085 1 .55 .71 0 0 0 0 ""
+23 "" 31 0 0 0 1.09 .18 1 0 0 0 0 ""
+31 "" 32 0 0 1.08 0 .16 .00008 0 0 0 0 ""
+39 "" 37 0 0 1 0 0 0 0 0 0 0 "float4 finishPS(Screen s):SV_Target { return float4(pow(saturate(scene.Load(int3(s.clip.xy,0)).rgb),1/2.2),1); }"
+256 "" 9 0 0 2 15 0 0 5.68 0 0 0 0 ""
+-1
+0 0 1 1 0.035 0.92 0.55 0.71 0 0 0 0 0 1 0.18 1 1 0 0.12 0 0.1 0.15 0 0.5 0 1 0 0
+0
+POSTSTACK
+FRINGE 1 0.5 0.5 0
+STAGE 0 "Paired spirals and moving frames"
+STAGE 1 "Mantle sweep"
+STAGE 9 "4 roots / 8 branches / 16 shoots"
+STAGE 17 "Chromatophores"
+STAGE 25 "Draw arms"
+STAGE 2 "Sucker lathe"
+STAGE 10 "Twin rows"
+STAGE 18 "Porcelain lips"
+STAGE 26 "Draw cups"
+STAGE 3 "Midnight"
+STAGE 11 "Softbox"
+STAGE 19 "Edge light"
+STAGE 27 "Bounce"
+STAGE 8 "Recursive growth"
+STAGE 16 "Spine samples"
+STAGE 24 "Sample attachment frames"
+STAGE 32 "Store poses"
+STAGE 7 "Scene"
+STAGE 15 "Halation"
+STAGE 23 "Tone"
+STAGE 31 "Film"
+STAGE 39 "Continuous shot"
+STAGE 256 "Studio"
+

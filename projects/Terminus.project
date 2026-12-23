@@ -1,0 +1,205 @@
+STRATA11 32000 0
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 "" 12 0 0 1 0 0 0 0 0 0 0 "// @help Return distance and material ID together so the ray marcher can tell the walls, rotating fins and light strips apart.
+// TERMINUS / procedural architecture
+// Distances in world units. The second component identifies the material.
+float archBox(float3 p, float3 b, float r) {
+    float3 q = abs(p) - b + r;
+    return length(max(q, 0)) + min(max(q.x, max(q.y, q.z)), 0) - r;
+}
+float2 archMin(float2 a, float2 b) {
+    return a.x < b.x ? a : b;
+}
+
+float archRepeat(float z, float period) {
+    return z - period * floor(z / period + .5);
+}
+float2 archMap(float3 p) {
+    float bay = floor(p.z / 8 + .5);
+    float3 q = float3(p.x, p.y - .65, archRepeat(p.z, 8));
+    // Main corridor: floor, ceiling and lateral walls.
+    float2 d = float2(min(min(p.y + 2.65, 4.85 - p.y), 5.65 - abs(p.x)), 1);
+    // Bevelled monumental concrete arch at each bay.
+    float outer = archBox(q, float3(5.6, 4.2, .65), .23);
+    float inner = archBox(q, float3(4.32, 3.55, 2), .62);
+    d = archMin(d, float2(max(outer, -inner), 2));
+    // Lateral panels, stepped pylons and suspended overhead conduits.
+    float3 w = float3(abs(p.x) - 5.20, p.y - .45, q.z);
+    d = archMin(d, float2(archBox(w, float3(.53, 2.50, 2.65), .13), 2));
+    float3 pylon = float3(abs(p.x) - 4.32, p.y + .78, q.z);
+    d = archMin(d, float2(archBox(pylon, float3(.49, 1.52, .88), .12), 3));
+    float3 rail = float3(abs(p.x) - 2.15, p.y - 4.25, q.z);
+    d = archMin(d, float2(archBox(rail, float3(.23, .18, 4.4), .065), 3));
+    // Dark metal annulus with rotating radial fins.
+    float z = archRepeat(p.z - 3.1, 8);
+    float2 rxy = float2(p.x, p.y - .62);
+    float rad = length(rxy);
+    d = archMin(d, float2(archBox(float3(rad - 3.08, z, 0), float3(.24, .22, 1), .065), 3));
+    float ang = atan2(rxy.y, rxy.x + .00001) + time * args[8].z + bay * .29;
+    float sector = archRepeat(ang, PI / 6);
+    float3 fin = float3(rad * cos(sector) - 3.36, rad * sin(sector), z);
+    d = archMin(d, float2(archBox(fin, float3(.39, .125, .29), .045), 3));
+    // Segmented, recessed HDR light strips and floor guide lines.
+    float2 lum = float2(length(float2(rad - 2.86, z + .11)) - .046, 4);
+    d = archMin(d, lum);
+    float3 wallLight = float3(abs(p.x) - 4.64, p.y - .4, q.z);
+    d = archMin(d, float2(archBox(wallLight, float3(.055, 1.55, .055), .025), 4));
+    float3 floorLight = float3(abs(p.x) - 2.26, p.y + 2.605, q.z);
+    d = archMin(d, float2(archBox(floorLight, float3(.045, .037, 2.85), .025), 5));
+    return d;
+}
+float3 archNormal(float3 p, float e) {
+    float2 s = float2(e, 0);
+    return normalize(float3(archMap(p + s.xyy).x - archMap(p - s.xyy).x,
+                            archMap(p + s.yxy).x - archMap(p - s.yxy).x,
+                            archMap(p + s.yyx).x - archMap(p - s.yyx).x));
+}
+
+float archAO(float3 p, float3 n) {
+    float ao = 0;
+    [unroll] for (int j = 1; j <= 3; j++) {
+        float h = .10 * j * j;
+        ao += max(0, h - archMap(p + n * h).x) * (.65 / j);
+    }
+    return saturate(1 - ao);
+}
+
+float archShadow(float3 p, float3 l, float farT) {
+    float t = .07, shade = 1;
+    [loop] for (int j = 0; j < 20; j++) {
+        if (t >= farT)
+            break;
+        float h = archMap(p + l * t).x;
+        shade = min(shade, 9 * h / t);
+        if (shade < .025)
+            return .025;
+        t += clamp(h, .045, .65);
+    }
+    return saturate(shade);
+}
+float3 archLight(float3 p, float3 n, float3 v, float3 lp, float3 tint, float metal) {
+    float3 delta = lp - p;
+    float dist = length(delta);
+    float3 l = delta / max(.001, dist);
+    float ndl = saturate(dot(n, l));
+    float spec = pow(saturate(dot(n, normalize(l + v))), lerp(22, 70, metal));
+    float sh = ndl > .005 ? archShadow(p + n * .025, l, dist - .07) : 0;
+    return tint * (ndl + spec * lerp(.24, 2.2, metal)) * sh / (1 + .17 * dist * dist);
+}"
+8 "" 6 0 0 1.25 1 0.38 1 0 0 0 0 "// @params Exposure|Glow|Rotor speed|Fog
+// @help Cast one ray per pixel. Each distance estimate advances the ray until it hits a surface or leaves the corridor.
+float2 xy = (uv - .5) * float2(2 * rightAspect.w, -2);
+float3 ro = eyeTime.xyz;
+float3 rd =
+    normalize(forwardLens.xyz * forwardLens.w + rightAspect.xyz * xy.x + upFocus.xyz * xy.y);
+float t = .045;
+float2 hit = float2(1, 0);
+float halo = 0;
+float3 warm = float3(1, .38, .085), cold = float3(.065, .64, 1);
+// Bounded sphere tracing; no textures and no external assets.
+[loop] for (int j = 0; j < 110; j++) {
+    float3 p = ro + t * rd;
+    hit = archMap(p);
+    float threshold = .0018 + .00022 * t;
+    if (hit.x < threshold || t > 76)
+        break;
+    float z = archRepeat(p.z - 3.1, 8);
+    float r = length(float2(p.x, p.y - .62));
+    float g = length(float2(r - 2.86, z + .11));
+    float stepLen = clamp(hit.x * .78, .002, 1.2);
+    halo += .015 * stepLen / (.075 + g * g) * exp(-t * .025);
+    t += stepLen;
+}
+float3 fog = float3(.016, .029, .045) + cold * .028;
+float3 outCol = fog;
+if (t < 76 && hit.x < .0018 + .00022 * t) {
+    float3 p = ro + t * rd;
+    float3 n = archNormal(p, .003 + .00013 * t);
+    float3 v = -rd;
+    float bay = floor(p.z / 8 + .5);
+    float z = archRepeat(p.z, 8);
+    float tile = hash(floor(p.x * 1.1) + 91 * floor(p.z * .72) + 17 * floor(p.y));
+    float3 base = float3(.18, .22, .26);
+    float metal = .12;
+    if (hit.y < 1.5) {
+        float2 tc = frac(p.xz * float2(.5, .375));
+        float seam = min(min(tc.x, 1 - tc.x), min(tc.y, 1 - tc.y));
+        float panel = smoothstep(.008, .025, seam);
+        base *= .48 + .52 * panel;
+        base *= .74 + .26 * tile;
+        if (n.y > .5)
+            metal = .38;
+    } else if (hit.y < 2.5) {
+        float groove = smoothstep(.025, .065, abs(frac(p.y * .82 + .13) - .5));
+        base = float3(.28, .29, .30) * (.58 + .42 * groove) * (.8 + .2 * tile);
+    } else if (hit.y < 3.5) {
+        float brush = .78 + .22 * sin(p.y * 108 + p.z * 73);
+        base = float3(.25, .28, .31) * brush;
+        metal = .82;
+    }
+    float3 lpa = float3(-3.1, 3.05, bay * 8 + 1.6);
+    float3 lpb = float3(3.1, 1.15, bay * 8 - 2.4);
+    float ao = archAO(p, n);
+    float3 light = archLight(p, n, v, lpa, warm * 5.7, metal) +
+                   archLight(p, n, v, lpb, cold * 4.4, metal);
+    float fres = pow(1 - saturate(dot(n, v)), 4);
+    outCol = base * (float3(.16, .19, .24) + light) * (.35 + .65 * ao);
+    outCol += fres * metal * float3(.12, .22, .29) * ao;
+    if (hit.y > 3.5) {
+        float a = atan2(p.y - .62, p.x + .00001);
+        float chase = pow(.5 + .5 * cos(a * 3 - time * 2.7 + bay * .8), 9);
+        outCol = hit.y < 4.5 ? lerp(cold * 2.8, warm * 4.8, chase) : warm * 2.7;
+        outCol *= k.y * (.85 + .22 * sin(time * 1.8 + p.z * .34));
+    }
+    float trans = exp(-t * .030 * k.w);
+    outCol = lerp(fog, outCol, trans);
+}
+outCol += lerp(cold, warm, .36) * halo * k.y * .7;
+float reveal = smoothstep(0, 1.3, time) * (1 - smoothstep(30.2, 32, time));
+return max(0, outCol *k.x *reveal);"
+256 "" 9 0 0 2 6 0 0.26 1.64 0 0 0 0 ""
+257 "" 9 6200 0 2 6 -0.085 0.45 1.72 0.1 0 12.5 0 ""
+258 "" 9 12600 0 2 6 0.1 0.9 1.6 -0.1 0.08 25.5 0 ""
+259 "" 9 19000 0 2 6 -0.1 0.28 1.82 0.12 0 38.5 0 ""
+260 "" 9 25300 0 2 6 0.07 0.63 1.6 0 0 51 0 ""
+261 "" 9 31999 0 2 6 0 0.3 1.75 0 0 64 0 ""
+-1
+0 0 1 1 0.48 0.75 0.55 0.78 0.38 0.15 0.42 0.1 1 1.08 0.18 1 1.02 0 0.22 0.012 0.10 0 0 0.41 0 1 0 0
+0
+STAGE 0 "Corridor SDF"
+STAGE 8 "Trace arches"

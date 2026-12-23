@@ -1,0 +1,506 @@
+STRATA11 90000 0
+1 0 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 0 1 0.5 1
+5 1 1 0.5 1
+5 2 1 0.5 1
+1 0 0.18 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 3 1 0.5 1
+5 4 1 0.5 1
+5 5 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 6 1 0.5 1
+5 7 1 0.5 1
+5 8 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 9 1 0.5 1
+5 10 1 0.5 1
+0 0 1 0.5 1
+0 "" 11 0 0 1 1 1 1 0 0 0 0 "// @outputs Haze|Gravity|Wind|Wire gain|Dust
+// @params Gravity|Wind|Break impulse|Cloth tension
+// @help The first 216 records are pre-cut concrete blocks. The other 289 form a pinned cloth grid. Raise Wind to pull the cloth away from the back wall.
+#define BALLS 505
+#define ROCKS 216
+#define ROW 17
+
+struct Body {
+    float4 pr;
+    float4 vi;
+};
+RWStructuredBuffer<Body> trajectory : register(u1);
+StructuredBuffer<Body> states : register(t8);
+Buffer<float2> drive : register(t5);
+#define HZ 90
+Body sampleBody(uint i) {
+    float tick = clamp(eyeTime.w * HZ, 0, 10800.0);
+    uint k = (uint)tick * BALLS + i % BALLS;
+    Body a = states[k], b = states[k + BALLS];
+    a.pr = lerp(a.pr, b.pr, frac(tick));
+    a.vi = lerp(a.vi, b.vi, frac(tick));
+    return a;
+}
+
+float3 random3(uint i) {
+    return float3(hash(7 + i * 19), hash(1 + i * 3), hash(37 + i * 13));
+}
+
+float release(uint col) {
+    return 43 + 13 * col;
+}
+
+float breakAt(uint i) {
+    return release(i / 72) + .169 * ((i % 72) / 8) + hash(i) * .27;
+}
+float2 section(uint i, float2 f) {
+    if (i & 1)
+        f = 1 - f;
+    if (hash(i / 2 + 317) > .5)
+        f.x = 1 - f.x;
+    return f;
+}
+float3 cellBase(uint i) {
+    return float3((i / 2) % 2, (i % 72) / 8, (i / 4) % 2);
+}
+float3 blockCenter(uint i) {
+    float2 c = section(i, 1. / 3.);
+    return float3((float(i / 72) - 1) * 2.65 - .49, 0, -.49) +
+           (cellBase(i) + float3(c.x, .5, c.y)) * float3(.49, .52, .49);
+}
+float3 clothRest(uint i) {
+    float2 g = float2(i % ROW, i / ROW);
+    return float3((g.x - 8) * .55, 5.25 - g.y * .29375, 1.68 + .12 * sin(g.x * 2.35));
+}
+float3 anchorPoint(uint i) {
+    float3 rest = clothRest(i);
+    rest.x *= .89;
+    return rest;
+}
+
+bool pinned(uint i) {
+    return i < ROW && i % 4 == 0;
+}
+groupshared float3 predicted[BALLS];
+float3 spring(float3 p, int j, float length0) {
+    float3 d = predicted[ROCKS + j] - p;
+    return d * (1 - length0 * rsqrt(max(1.e-7, dot(d, d))));
+}
+float3 clothStep(float3 p, int i) {
+    int x = i % ROW, y = i / ROW;
+    float3 sum = 0;
+    if (x > 0)
+        sum += spring(p, i - 1, .55);
+    if (x < 16)
+        sum += spring(p, i + 1, .55);
+    if (y > 0)
+        sum += spring(p, i - ROW, .29375);
+    if (y < 16)
+        sum += spring(p, i + ROW, .29375);
+    if (x > 0 && y > 0)
+        sum += .5 * spring(p, i - ROW - 1, .6235);
+    if (x < 16 && y > 0)
+        sum += .5 * spring(p, i - ROW + 1, .6235);
+    if (x > 0 && y < 16)
+        sum += .5 * spring(p, i + ROW - 1, .6235);
+    if (x < 16 && y < 16)
+        sum += .5 * spring(p, i + ROW + 1, .6235);
+    if (y > 1)
+        sum += .13 * spring(p, i - 2 * ROW, .5875);
+    if (y < 15)
+        sum += .13 * spring(p, i + 2 * ROW, .5875);
+    return sum * min(.151, .128 * pbdParams.w);
+}
+float3 contactOffset(float3 p, uint i, bool cloth) {
+    float3 sum = 0;
+    [loop] for (uint j = 0; j < ROCKS; j++) {
+        float3 d = p - predicted[j];
+        float rr = dot(d, d);
+        float radius = cloth ? .32 : .387;
+        if (j != i && rr < radius * radius)
+            sum += d * (radius * rsqrt(max(1e-8, rr)) - 1);
+    }
+    return sum * (cloth ? .74 : .38);
+}
+
+[numthreads(BALLS, 1, 1)]
+void solveCS(uint id : SV_GroupIndex) {
+    uint start = (uint)passData.x;
+    bool cloth = id >= ROCKS;
+    uint node = cloth ? id - ROCKS : 0;
+    float3 rest = cloth ? clothRest(node) : blockCenter(id);
+    float birth = breakAt(id);
+    float3 seed = random3(id);
+    Body b;
+    // Seed the first frame or continue from the last recorded state.
+    if (!start) {
+        b.pr = float4(rest, cloth ? 0 : .19);
+        b.vi = 0;
+        trajectory[id] = b;
+    } else
+        b = trajectory[start * BALLS + id];
+    float3 p = b.pr.xyz, v = b.vi.xyz;
+    const float dt = 1.0 / HZ;
+    [loop] for (uint stepIndex = start + 1; stepIndex <= (uint)passData.y; stepIndex++) {
+        float t = stepIndex * dt;
+        float2 control = drive[stepIndex] * pbdParams.xy;
+        bool locked = cloth ? pinned(node) : t < birth;
+        float3 old = p;
+        if (cloth) {
+            float wave = sin(p.x * 1.9 + t * 2.7) + sin(t * 3.6 - p.y * 1.45);
+            float gust = 0;
+            [unroll] for (int col = 0; col < 3; col++) {
+                float lag = t - release(col) - abs(p.x - (col - 1) * 2.65) * .18;
+                gust += lag > 0 ? exp(-lag * 2.2) * sin(lag * 5) : 0;
+            }
+            float3 wind = float3(1.7 * sin(t * 1.6 + p.y), wave * 1.1,
+                                 2.4 * wave + 1.6 * sin(t * 1.9) + gust * 12);
+            v = v * .992 + (wind * control.y - float3(0, 7 * control.x, 0)) * dt;
+        } else if (!locked) {
+            if (t - dt < birth) {
+                float3 dir = seed - .5;
+                dir.x += (id / 2) % 2 - .5;
+                dir.z += ((id / 4) % 2) - .5;
+                v = (dir * float3(2.35, 1.35, 2.4) + float3(0, .66, 0)) * pbdParams.z;
+            }
+            v.y -= 9.81 * control.x * dt;
+        }
+        p += dt * v;
+        if (locked)
+            p = cloth ? anchorPoint(node) : rest;
+        [loop] for (int iter = 0; iter < 5; iter++) {
+            predicted[id] = p;
+            GroupMemoryBarrierWithGroupSync();
+            if (!locked) {
+                if (cloth) {
+                    p += clothStep(p, node);
+                    if (iter == 4)
+                        p += contactOffset(p, id, true);
+                    p.y = max(.04, p.y);
+                } else {
+                    if (iter < 3)
+                        p += contactOffset(p, id, false) * smoothstep(0, .35, t - birth);
+                    p.y = max(.195, p.y);
+                }
+            }
+            GroupMemoryBarrierWithGroupSync();
+        }
+        float3 integrated = (p - old) * HZ;
+        if (!cloth && p.y <= .196) {
+            integrated.y = max(0, -v.y * .24);
+            integrated.xz *= .86;
+        }
+        v = locked
+                ? 0
+                : integrated * min(1, 11 * rsqrt(max(.00001, dot(integrated, integrated))));
+        b.pr.xyz = p;
+        b.vi = float4(v, cloth ? length(v) : saturate((t - birth) * .87));
+        // Keep both float4 channels for scrubbing and interpolation.
+        trajectory[stepIndex * BALLS + id] = b;
+    }
+}
+// Cubic B-spline with linear endpoint extension.
+float4 basis(float u, int i) {
+    float v = 1 - u;
+    float4 w = float4(v * v * v, 4 - 6 * u * u + 3 * u * u * u, 4 - 6 * v * v + 3 * v * v * v,
+                      u * u * u) /
+               6;
+    if (i == 0)
+        w += w.x * float4(-1, 2, -1, 0);
+    if (i == 15)
+        w += w.w * float4(0, -1, 2, -1);
+    return w;
+}
+float2 textileUV(float2 uv, uint id) {
+    return (uv + float2(id & 1, id >> 1)) * .5;
+}
+float3 fabric(float2 uv) {
+    float2 g = uv * 16;
+    int2 cell = min(int2(g), 15);
+    float4 wx = basis(g.x - cell.x, cell.x), wy = basis(g.y - cell.y, cell.y);
+    float3 pos = 0;
+    [loop] for (int y = 0; y < 4; y++) {
+        float3 row = 0;
+        [unroll] for (int x = 0; x < 4; x++) {
+            int2 ij = clamp(cell + int2(x, y) - 1, 0, 16);
+            row += wx[x] * sampleBody(ROCKS + ij.y * ROW + ij.x).pr.xyz;
+        }
+        pos += row * wy[y];
+    }
+    float ripple = uv.x * 64 + sin(uv.y * 6 + time * 1.9) + .6 * sin(uv.x * 27 - time);
+    pos.z +=
+        smoothstep(0, .14, uv.y) * (.053 * sin(ripple) + .016 * sin(1.7 * ripple - uv.y * 7));
+    return pos;
+}
+float3 seam(uint col, float3 grid) {
+    uint index = col * 509 + (uint)grid.y * 9 + (uint)grid.z * 3 + (uint)grid.x;
+    float3 offset = (random3(index) - .5) * float3(.39, .405, .39);
+    if (grid.x != 1)
+        offset.x = 0;
+    if (grid.z != 1)
+        offset.z = 0;
+    if (grid.y == 0 || grid.y == 9)
+        offset.y = 0;
+    return offset + grid * float3(.49, .52, .49);
+}
+// Split each distorted cell along a seeded diagonal. Both halves share the same rest field.
+float3 chunkShape(float2 uv, uint id) {
+    float h = uv.x * 3;
+    float2 edge = h < 1 ? float2(h, 0) : h < 2 ? float2(2 - h, h - 1) : float2(0, 3 - h);
+    float2 xz = section(id, lerp(1. / 3., edge, saturate(min(uv.y, 1 - uv.y) * 4)));
+    float3 f = float3(xz.x, saturate((uv.y - .25) * 2), xz.y);
+    float3 grid = cellBase(id), local = 0;
+    [unroll] for (uint j = 0; j < 8; j++) {
+        float3 corner = float3(j & 1, (j >> 1) & 1, (j >> 2) & 1);
+        float3 w = lerp(1 - f, f, corner);
+        local += seam(id / 72, grid + corner) * w.x * w.y * w.z;
+    }
+    float3 rough = sin(local.zxy * 54 + local.yzx * 38) * .014 + sin(local * 98) * .008;
+    float3 interior = 4 * f * (1 - f);
+    local += rough * interior;
+    float3 g = grid + f;
+    float3 mask = saturate(min(g, float3(2, 9, 2) - g) * 4);
+    local += mask * rough.zxy * 1.35;
+    local += float3((float(id / 72) - 1) * 2.65 - .49, 0, -.49) - blockCenter(id);
+    float spin = sampleBody(id).vi.w;
+    local.xy = turn(local.xy, (hash(id + 8) - .5) * spin * 6.28);
+    return local * (.994 - .055 * spin);
+}"
+8 "" 1 24 0 1 0 0 0 0 0 0 0 "// @flat
+// @help Each cell splits into two jagged prisms. Use a multiple of 12 for matching side and cap subdivisions.
+return chunkShape(uv, id);"
+16 "" 2 216 0 1 0 0 0 0 0 0 0 "// @help The three casts rise over the cages. Each of the 216 shards follows its own simulated center.
+Body b = sampleBody(id);
+item.pos = b.pr.xyz;
+item.pos.y -= 4.8 * (1 - smoothstep(29 + id / 72, 35 + id / 72, time));
+item.angle = (hash(id * 5) - .5) * b.vi.w * 5;
+item.color = float3(.204, .194, .181) * (.85 + .28 * hash(id * 13));"
+24 "" 4 0 0 1 0 0 0 0 0 0 0 "// @params Wire brightness
+// @help Aggregate, sand and pores displace the lighting normal in surface space. Wire brightness sets the cyan scan intensity.
+float h = uv.x * 3;
+float2 edge = h < 1 ? float2(h, 0) : h < 2 ? float2(2 - h, h - 1) : float2(0, 3 - h);
+float cap = min(uv.y, 1 - uv.y);
+float2 q = cap < .25 ? .49 * lerp(1. / 3., edge, cap * 4) : uv * float2(1.72, 1.04);
+q = turn(q, 1.38 + hash(id)) + random3(id).xz * 7;
+float fine = cement(q * 235), grain = cement(turn(q, 1.1) * 89),
+      pit = cement(turn(q, -.58) * 45);
+float dust = cement(q * 8) * .58 + cement(q * 17) * .42;
+float pebble = smoothstep(.57, .74, grain + .24 * (fine - .5));
+float pores = smoothstep(.71, .91, pit + .18 * (fine - .5));
+float relief = .0018 * fine + .0027 * grain + .002 * pebble - .005 * pores + .006 * dust;
+float3 dx = ddx(p), dy = ddy(p);
+float3 r1 = cross(dy, n), r2 = cross(n, dx);
+float det = dot(dx, r1);
+float3 slope = (r1 * ddx(relief) + r2 * ddy(relief)) * sign(det) / max(abs(det), 1e-10);
+n = normalize(n - slope * min(0.78, .004 / max(length(dx) + length(dy), .0001)));
+float3 stone =
+    color * (.44 + .44 * dust + .42 * fine + .21 * grain - .39 * pores + .27 * pebble);
+return lerp(stone, stone * .09 + meshLines(uv, 12) * float3(.06, .68, 1.28) * k.x,
+            wireSweep(p));"
+32 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+1 "" 1 64 0 1 0 0 0 0 0 0 0 "// @help Four tiles form a seamless 128 by 128 surface. Cubic weights smooth the folds between simulated knots.
+return fabric(textileUV(uv, id));"
+9 "" 2 4 0 1 0 0 0 0 0 0 0 "item.color = float3(.42, .037, .014);"
+17 "" 4 0 0 1 0 0 0 0 0 0 0 "// @params Thread light
+// @help The copper weave fades with distance. A gold double hem outlines the free edges during the wire sweep.
+float2 st = textileUV(uv, id);
+float2 thread = st * float2(750, 420);
+float2 weave = cos(thread * 2 * PI) * (1 - smoothstep(.15, .55, fwidth(thread)));
+float hem = min(min(st.x, 1 - st.x) * 1.8, min(st.y, 1 - st.y));
+float gold = 1 - smoothstep(.0006, .0015, min(abs(hem - .009), abs(hem - .015)));
+float velvet = pow(1 - saturate(dot(n, v)), 3);
+float3 silk = color * (.72 + .12 * weave.x + .1 * weave.y + .12 * sin(st.x * 14)) +
+              float3(.61, .19, .081) * velvet + gold * float3(.97, .42, .09);
+return lerp(silk, float3(.016, .019, .027) + meshLines(st, 16) * float3(1.6, .41, .1) * k.x,
+            wireSweep(p));"
+25 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+2 "" 1 4 0 1 0 0 0 0 0 0 0 "return float3(uv.x * 2 - 1, 0, uv.y * 2 - 1);"
+10 "" 2 1 0 1 0 0 0 0 0 0 0 "item.size = 28;"
+18 "" 4 0 0 1 0 0 0 0 0 0 0 "// @help Combine fine fixed grain with repeating tile seams. Tile spacing is measured in world coordinates.
+float f = hash(dot(floor(p * 137), float3(7, 13, 16)));
+float g = max(abs(frac(p.x * .5) - .5), abs(frac(p.z * .5) - .5));
+float3 concrete = float3(.165, .173, .18) * (.78 + .46 * f);
+return concrete * (1 - .5 * smoothstep(.495, .5, g)) * exp(-.073 * dot(p.xz, p.xz)) + .009;"
+26 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+3 "" 1 4 0 1 0 0 0 0 0 0 0 "// @flat
+// @help Small faceted spalls scatter from the opening cracks.
+float3 q = sphere(uv);
+return q * float3(1, .59, 1.35) * (.85 + .19 * sin(4 * q.y + id + q.x * 3));"
+11 "" 2 1056 0 1 0 0 0 0 0 0 0 "// @params Dust scale
+// @help Small chips start at the location of their parent block at release and fade as they settle.
+uint parent = id % ROCKS;
+float age = time - breakAt(parent);
+float3 seed = random3(id + 701);
+float u = max(0, age);
+item.pos = blockCenter(parent) + (seed - .5) * float3(1.6, .6, 1.5) * (1 + u * 1.6);
+item.angle = seed.x * 8 + min(u, 1.4) * 7;
+item.pos.y = max(.012, item.pos.y + u * seed.x * 1.3 - 1.6 * u * u);
+item.size = step(0, age) * (.011 + .046 * seed.y * seed.y) * k.x * controls.w *
+            (1 - smoothstep(1, 3, u));
+item.color = lerp(float3(.24, .23, .21), float3(2, .52, .11), step(.88, seed.z));"
+19 "" 4 0 0 1 0 0 0 0 0 0 0 "return color;"
+27 "" 21 0 0 1 0 0 0 0 0 0 0 ""
+4 "" 12 0 0 1 0 0 0 0 0 0 0 "// @help Wire gain controls three scanning passes. Cement noise is locked to the moving shard UVs.
+float gritHash(float2 i) {
+    float3 h = frac(i.xyx * float3(.1031, .103, .0973));
+    h += dot(h, h.yzx + 33.33);
+    return frac((h.x + h.y) * h.z);
+}
+
+float cement(float2 q) {
+    float2 i = floor(q), f = frac(q);
+    f = f * f * (3 - 2 * f);
+    return lerp(lerp(gritHash(i), gritHash(i + float2(1, 0)), f.x),
+                lerp(gritHash(i + float2(0, 1)), gritHash(i + 1), f.x), f.y);
+}
+
+float meshLines(float2 uv, float divisions) {
+    float3 g = float3(uv, uv.x - uv.y) * divisions;
+    float3 w = abs(frac(g + .5) - .5) / max(fwidth(g), .0001);
+    return 1 - smoothstep(.15, .83, min(min(w.x, w.y), w.z));
+}
+
+float wireSweep(float3 p) {
+    float t = time - .25 * p.x - .07 * p.y;
+    float a = smoothstep(14, 15.5, t) * (1 - smoothstep(17, 18.6, t));
+    float b = smoothstep(39, 41, t) * (1 - smoothstep(43, 44.4, t));
+    float c = smoothstep(65, 66.5, t) * (1 - smoothstep(68.8, 70.6, t));
+    return saturate((a + b + c) * controls.z);
+}"
+12 "" 6 0 0 1 0 0 0 0 0 0 0 "float2 q = uv - .5;
+return float3(.004, .008, .015) + float3(.037, .054, .084) * exp(-9 * dot(q, q));"
+20 "" 25 18 0 -48 38 2.43 .91 1 .83 .64 1.65 ""
+28 "" 25 18 0 123 27 2.15 .9 .3 .53 1 1.7 ""
+36 "" 26 0 0 0.78 1.65 1.2 2 0 0 0 0 ""
+5 "" 1 12 0 1 0 0 0 0 0 0 0 "float a = uv.x * 2 * PI;
+return float3((uv.y - .5) * 8.55, .038 * sin(a), .038 * cos(a));"
+13 "" 2 1 0 1 0 0 0 0 0 0 0 "item.pos = float3(0, 5.25, 1.68);"
+21 "" 4 0 0 1 0 0 0 0 0 0 0 "return float3(.27, .29, .31) + pow(saturate(n.y), 5);"
+29 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+6 "" 1 32 0 1 0 0 0 0 0 0 0 "// @help Each cage has four ribbed bars and eight hoops. The rods bend from their bases as the concrete releases.
+uint col = id / 12, j = id % 12;
+float a = uv.x * 2 * PI;
+float h = uv.y;
+float failure = smoothstep(0, 2.7, time - release(col));
+float3 seed = random3(id + 43);
+float y = h * (4.48 + .09 * seed.x);
+float2 side = float2(j % 2, j / 2) * 2 - 1;
+float2 xz = side * .294 + .025 * float2(cos(a), sin(a));
+if (j >= 4) {
+    y = .32 + (j - 4) * .56 + .014 * sin(a);
+    float2 d = float2(cos(h * 2 * PI), sin(h * 2 * PI));
+    xz = d * (.326 + .014 * cos(a)) / max(abs(d.x), abs(d.y));
+}
+
+float f = y / 4.68;
+xz += failure * f * f *
+      (float2(.42 * sin(4 * col + 1), .3 * cos(3 * col)) + (j < 4 ? (seed.xz - .5) * .8 : 0));
+return float3(xz.x, y - .32 * failure * f * f, xz.y);"
+14 "" 2 36 0 1 0 0 0 0 0 0 0 "// @help Stagger each cage before casting its concrete shell.
+item.pos = float3((float(id / 12) - 1) * 2.65,
+                  -4.8 * (1 - smoothstep(25 + id / 12, 29 + id / 12, time)), 0);"
+22 "" 4 0 0 1 0 0 0 0 0 0 0 "// @help Diagonal rolled ribs catch warm light through a mottled oxide coating.
+float h = uv.y * 76 + uv.x * 2;
+float rib = id % 12 < 4 ? cos(h * 2 * PI) * (1 - smoothstep(.2, .6, fwidth(h))) : 0;
+float rust = smoothstep(.42, .82, cement(float2(uv.x * 3, uv.y * 38 + id)));
+float spec = pow(saturate(dot(n, normalize(v + float3(-.6, .65, -.45)))), 18);
+return lerp(float3(.14, .16, .19), float3(.135, .044, .019), rust) * (.93 + .4 * rib) +
+       (.6 + .4 * rib) * spec;"
+30 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+256 "" 9 0 0 1 2.15 0.88 -0.43 2.8 -2 3.8 1.65 0 ""
+257 "" 9 6999 0 0 3.25 0.42 0.3 2.6 0.7 3.1 1.68 0 ""
+258 "" 9 7000 0 1 4.7 -1.23 0.4 2.5 -1.25 2.55 1.68 0 ""
+259 "" 9 12999 0 0 6.1 -0.85 -0.7 2.5 0 2.5 1.68 0 ""
+260 "" 9 13000 0 1 8.9 0.2 1.2 2.5 0 2.9 1.68 0 ""
+261 "" 9 19999 0 0 7.6 -0.18 0.2 2.5 0 2.9 1.68 0 ""
+262 "" 9 20000 0 1 2.9 -0.7 -0.5 2.6 1.65 1.8 1.7 0 ""
+263 "" 9 24999 0 0 4 0.1 -0.8 2.3 0.25 2.65 1.68 0 ""
+264 "" 9 25000 0 1 8.7 0.45 -1.7 2.2 0 2.63 0.65 -0.4 ""
+265 "" 9 31999 0 0 9.3 0.03 0.15 2.3 0 2.5 0.4 0 ""
+266 "" 9 32000 0 1 3.15 -0.63 0.4 2.7 0 2.2 0 -0.3 ""
+267 "" 9 36999 0 0 3.6 -0.28 1.1 2.55 0 3.95 0 -0.3 ""
+268 "" 9 37000 0 1 9.6 -0.25 1.55 2.46 0 2.5 0.3 0 ""
+269 "" 9 41999 0 0 8.6 0.18 0.1 2.4 -0.37 2.55 0.1 0 ""
+270 "" 9 42000 0 1 5.6 0.53 -1.18 2.24 -2.62 1.98 0 -0.35 ""
+271 "" 9 47999 0 0 6.6 -0.24 2.7 2.32 -2.23 1.5 0 0 ""
+272 "" 9 48000 0 1 3.45 -0.58 -0.38 2.6 -2.85 0.88 -0.4 0 ""
+273 "" 9 53999 0 0 4.7 0.34 -0.6 2.62 -2.22 1.29 0.1 0 ""
+274 "" 9 54000 0 1 4.4 -0.42 3.7 2.12 0 2.23 0 0 ""
+275 "" 9 59999 0 0 5.9 0.5 4.7 2.16 0 1.48 0 0 ""
+276 "" 9 60000 0 1 3.4 0.63 -0.52 2.5 0.36 0.95 -0.41 0 ""
+277 "" 9 64999 0 0 4.35 0.03 -0.83 2.4 1.93 2.2 0.1 0 ""
+278 "" 9 65000 0 1 8.6 -0.43 0.2 2.24 0.23 2.39 0.18 0 ""
+279 "" 9 68999 0 0 8.3 0.15 1.46 2.2 0.48 2.16 0.11 0 ""
+280 "" 9 69000 0 1 5.7 0.8 0.93 2.14 2.42 2.22 0 -0.25 ""
+281 "" 9 74999 0 0 6.5 0.17 -0.87 2.22 2.27 1.67 0 0 ""
+282 "" 9 75000 0 1 3.28 -0.48 0.78 2.65 2.65 0.42 -0.57 0 ""
+283 "" 9 80999 0 0 4.12 -0.1 0.42 2.56 -0.56 0.55 -0.77 0 ""
+284 "" 9 81000 0 1 7.2 0.48 3.15 2.27 0 2 0.25 0 ""
+285 "" 9 89999 0 0 12.5 -0.13 0.77 2.61 0 2.42 0.51 0 ""
+-1
+0.64 9 1 1.2 0.3 1.1 0.53 0.71 0.28 0.38 0.6 0.12 1 1.06 0.18 1 1 0 0.22 0.006 0.15 0.34 0 0.423 12 2 1 0.46
+17
+8 0 2 0.82
+8 6000 2 2.4
+8 13000 2 1.2
+8 19000 2 2.1
+8 26000 2 1
+8 40000 2 0.91
+8 69000 2 1.1
+8 82000 2 2
+8 90000 2 0.53
+4 0 2 1
+4 42000 2 1.23
+4 48000 2 1
+4 56000 2 1.2
+4 61000 2 1
+4 69000 2 1.26
+4 75000 2 1
+4 90000 2 0.75
+STAGE 0 "Fracture PBD"
+STAGE 8 "Shard shape"
+STAGE 16 "Break timing"
+STAGE 24 "Aggregate"
+STAGE 32 "Draw rubble"
+STAGE 1 "Cloth spline"
+STAGE 9 "Cloth tiles"
+STAGE 17 "Silk threads"
+STAGE 25 "Draw cloth"
+STAGE 2 "Floor mesh"
+STAGE 10 "Floor size"
+STAGE 18 "Floor finish"
+STAGE 26 "Draw floor"
+STAGE 3 "Chip mesh"
+STAGE 11 "Scatter chips"
+STAGE 19 "Chip tint"
+STAGE 27 "Draw chips"
+STAGE 4 "Wire sweep"
+STAGE 12 "Backdrop"
+STAGE 20 "Key light"
+STAGE 28 "Rim light"
+STAGE 36 "Bounce light"
+STAGE 5 "Top rail"
+STAGE 13 "Rail mount"
+STAGE 21 "Rail steel"
+STAGE 29 "Draw rail"
+STAGE 6 "Rebar cage"
+STAGE 14 "Raise steel"
+STAGE 22 "Oxidation"
+STAGE 30 "Draw rebar"

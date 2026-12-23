@@ -1,0 +1,359 @@
+STRATA11 27350 4
+1 0 1 0.5 1
+1 0 1 0.5 1
+1 0 0.439999998 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+4 1 0.349999994 0.5 1
+5 0 1 0.5 1
+5 1 1 0.5 1
+5 2 1 0.5 1
+1 0 0.560000002 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 3 1 0.5 1
+5 4 1 0.5 1
+5 5 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+4 1 0.319999993 0.5 1
+1 0 1.24000001 0.5 1
+5 6 1 0.5 1
+5 7 1 0.5 1
+5 8 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 9 1 0.5 1
+5 10 1 0.5 1
+0 0 1 0.5 1
+1 1 2.79999995
+1 9.19999981 3.4000001
+1 18 4
+1 23.5 2.5
+0 "" 1 44 0 1 0 0 0 0 0 0 0 "return sphere(uv);"
+1 "" 2 576 0 0.140000001 0 0 0 0 0 0 0 "// @params Impact threshold
+// @help Find a recent contact for each body and emit a trail only when its impact clears the threshold.
+// 36 bins of ten steps, 16 bodies, one tube per impact.
+uint body = id % 16, bin = id / 16;
+int now = (int)(time * HZ);
+int end = min(now, (now / 10 - (int)bin) * 10 + 9);
+int begin = max(1, (now / 10 - (int)bin) * 10);
+item.size = 0;
+[loop] for (int stepIndex = begin; stepIndex <= end; stepIndex++) {
+    Body b = states[stepIndex * BALLS + body];
+    float hit = b.vi.w;
+    if (hit < body + 2 || frac(hit) < k.x)
+        continue;
+    Body other = states[stepIndex * BALLS + (uint)hit - 1];
+    float3 normal = normalize(other.pr.xyz - b.pr.xyz);
+    item.pos = b.pr.xyz + normal * b.pr.w;
+    item.size = max(.0001, time - stepIndex / (float)HZ);
+    item.angle = stepIndex * 13.0 + body * 7 + 6;
+    item.color = float3(normal.xy, frac(hit));
+    break;
+}"
+8 "" 11 0 0 1 1 1 1 0 0 0 0 "// @outputs Energy|Attraction|Bounce|Orbit scale|Trail gain
+// @help Advance the bodies at fixed intervals. The first vector stores position and radius. The second stores velocity and contact data.
+float pbdRand(float2 q) {
+    float3 a = frac(q.xyx * float3(.1031, .103, .0973));
+    a += dot(a, a.yzx + 33.33);
+    return frac((a.x + a.y) * a.z);
+}
+// CHAMBER. One workgroup owns the whole contact island. A frame stores
+// position/radius and velocity/impact so random seeks only need a buffer read.
+struct Body {
+    float4 pr;
+    float4 vi;
+};
+RWStructuredBuffer<Body> trajectory : register(u1);
+StructuredBuffer<Body> states : register(t8);
+Buffer<float2> drive : register(t5);
+#define BALLS 48
+#define HZ 90
+groupshared float4 predicted[BALLS];
+groupshared float3 speed[BALLS];
+
+float massInv(float radius) {
+    return rcp(.012 + radius * radius * radius);
+}
+
+[numthreads(BALLS, 1, 1)]
+void solveCS(uint id : SV_GroupIndex) {
+    uint first = (uint)passData.x;
+    float3 seed = float3(pbdRand(id + 17), pbdRand(id + 51), pbdRand(id + 123));
+    float phase = id * 2.399963;
+    Body b;
+    if (first == 0) {
+        // Golden-angle packing in a shallow ellipsoid.
+        float radius = .122 + .181 * seed.x;
+        float3 start =
+            sqrt(id + .5) * float3(.82 * cos(phase), .47 * sin(phase), .15 * (seed.z - .5));
+        if (id >= 16)
+            start = float3(100 + id, 0, 0);
+        b.pr = float4(start, radius);
+        b.vi =
+            float4(.93 * sin(phase + seed.y * 4), .79 * cos(phase * 3), .2 * sin(id * 3), 0);
+        trajectory[id] = b;
+    } else
+        b = trajectory[first * BALLS + id];
+    float im = massInv(b.pr.w);
+    [loop] for (uint stepIndex = first + 1; stepIndex <= (uint)passData.y; stepIndex++) {
+        float t = stepIndex / (float)HZ;
+        float2 control = drive[stepIndex] * pbdParams.xy;
+        float3 pos = b.pr.xyz;
+        float3 v = b.vi.xyz;
+        // Independent, incommensurate orbits and weak circulation.
+        float a = t * (.48 + .31 * seed.y) + phase;
+        float3 goal = pbdParams.z * float3(2.42 * cos(a), 1.31 * sin(a * 1.41 + id),
+                                           .43 * sin(.8 * t + phase * 3));
+        float3 flow = float3(-pos.y, pos.x, 0);
+        v += (control.x * 1.65 * (goal - pos) + pbdParams.w * flow * .14 - v * 1.12) / HZ;
+        if (id >= 16)
+            v = 0;
+        v *= min(1, 1.65 / max(.001, length(v)));
+        float3 p = pos + v / HZ;
+        speed[id] = v;
+        float3 bounce = 0;
+        float hit = 0;
+        [loop] for (int iteration = 0; iteration < 10; iteration++) {
+            predicted[id] = float4(p, b.pr.w);
+            GroupMemoryBarrierWithGroupSync();
+            float3 correction = 0;
+            [loop] for (uint j = 0; j < 16; j++) {
+                float4 other = predicted[j];
+                float3 n = p - other.xyz;
+                float r = b.pr.w + other.w;
+                float ds = dot(n, n);
+                if (j != id && ds < r * r) {
+                    float len = sqrt(max(ds, 1e-10));
+                    n /= len;
+                    float weight = im / (im + massInv(other.w));
+                    correction += n * ((r - len) * weight);
+                    if (iteration == 0) {
+                        float approach = max(0, dot(speed[j] - v, n));
+                        // Both partners flash. Integer part stores the partner plus one.
+                        float force = min(.99, approach * .38);
+                        if (approach > .32 && force > frac(hit))
+                            hit = j + 1 + force;
+                        bounce += weight * n *
+                                  max(0, approach * (1 + min(.92, .62 * control.y)) -
+                                             (r - len) * HZ);
+                    }
+                }
+            }
+            GroupMemoryBarrierWithGroupSync();
+            p += correction * .82;
+        }
+        b.pr.xyz = p;
+        b.vi = float4((p - pos) * HZ + bounce, hit);
+        // Keep both float4 channels for scrubbing and interpolation.
+        trajectory[stepIndex * BALLS + id] = b;
+        GroupMemoryBarrierWithGroupSync();
+    }
+}
+
+Body sampleBody(uint i) {
+    i %= BALLS;
+    float t = eyeTime.w * HZ;
+    uint k = (uint)t * BALLS + i;
+    Body b = states[k], next = states[k + BALLS];
+    b.pr = lerp(b.pr, next.pr, frac(t));
+    b.vi = lerp(b.vi, next.vi, frac(t));
+    return b;
+}"
+9 "" 1 32 0 0.0130000003 1 1 0 0 0 0 0 "// @params Tube radius|Reach|Depth
+// @help Wrap a narrow tube around each path. Increase Tube radius to thicken it without changing the flight.
+Item e = source[id];
+if (e.size <= 0 || e.size >= 3.7)
+    return 0;
+float t = uv.x;
+uint family = hash(e.angle + 9) < .48 ? 3 : 0;
+float3 d = flight(e, t, family, k.z);
+float3 tangent = normalize(flight(e, t + .002, family, k.z) - d + float3(1e-10, 0, 0));
+float3 axis = normalize(cross(tangent, float3(0, 0, 1)));
+float3 radial = axis * cos(uv.y * 2 * PI) + cross(tangent, axis) * sin(uv.y * 2 * PI);
+float r = k.x * e.color.z * (1 - smoothstep(.35, 3.7, e.size)) * saturate(e.size * 12);
+float3 local = d * k.y + radial * r * (.27 + .73 * t + pow(saturate(t), 14)) *
+                             saturate(60 * t * (1 - t));
+local.xz = turn(local.xz, -e.angle);
+return local / e.size;"
+16 "" 2 16 0 1 0 0 0 0 0 0 0 "// @params Radius scale
+// @help Read the interpolated simulated body and transfer its center, radius and contact information to the instance.
+Body body = sampleBody(id);
+item.pos = body.pr.xyz;
+item.size = body.pr.w * k.x;
+// Preserve the contact direction in the length-scaled light vector.
+item.color = 0;
+int now = (int)(time * HZ);
+[loop] for (int i = now; i > max(0, now - 55); --i) {
+    Body a = states[i * BALLS + id];
+    if (a.vi.w < 1)
+        continue;
+    float3 d = states[i * BALLS + (uint)a.vi.w - 1].pr.xyz - a.pr.xyz;
+    item.color = normalize(d) * frac(a.vi.w) * exp(-8 * (time - i / (float)HZ));
+    break;
+}"
+17 "" 4 0 0 1.45000005 0 0 0 0 0 0 0 "// @params Filament gain
+// @help Use the grazing angle to emphasize the filament edges. Filament gain raises the brightness of every tube.
+float edge = pow(1 - saturate(dot(n, v)), 2);
+float glint = pow(saturate(dot(reflect(-v, n), normalize(float3(-.4, .8, -.4)))), 9);
+return k.x * controls.w * effects.x * color.z * (.13 + edge + 3 * glint + 3 * pow(uv.x, 18));"
+24 "" 4 0 0 1.60000002 0 0 0 0 0 0 0 "// @params Reflection gain
+// @help Combine a view-dependent reflection with the sphere tint. Change the highlight independently of the geometry.
+float3 r = reflect(-v, n);
+float fresnel = pow(1 - saturate(dot(n, v)), 3);
+float edge = pow(1 - saturate(dot(n, v)), 12);
+float spec = pow(saturate(dot(r, normalize(float3(-.6, .7, -.5)))), 62);
+float soft = exp(-abs(r.y - .39) * 7) * smoothstep(-.72, .1, r.z);
+float arc = exp(-abs(r.x + .7) * 35) * saturate(-r.z + .2);
+float high = pow(saturate(n.y * .82 - n.x * .34 + .18), 3);
+float base = id % 5 == 1 ? .16 : .016;
+float y = base * (.4 + high * 3) + .14 * fresnel + .84 * edge + .23 * high;
+float heat = length(color);
+float face = saturate(dot(n, color) / max(.001, heat));
+return heat * (.075 + .68 * fresnel + 7.5 * pow(face, 5)) + y +
+       k.x * (.72 * soft + arc + 6 * spec) + .6 * pow(saturate(-r.y), 8);"
+25 "" 5 0 0 0 0 0 0 0 0 0 0 ""
+32 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+33 "" 2 3456 0 0.140000001 0 0 0 0 0 0 0 "// @params Impact threshold
+// @help Look back through the contact history and launch several ribbons from each qualifying impact.
+// 36 bins of ten steps, 16 bodies, six tracks per impact.
+uint body = (id / 6) % 16, bin = id / 96;
+int now = (int)(time * HZ);
+int end = min(now, (now / 10 - (int)bin) * 10 + 9);
+int begin = max(1, (now / 10 - (int)bin) * 10);
+item.size = 0;
+[loop] for (int stepIndex = begin; stepIndex <= end; stepIndex++) {
+    Body b = states[stepIndex * BALLS + body];
+    float hit = b.vi.w;
+    if (hit < body + 2 || frac(hit) < k.x)
+        continue;
+    Body other = states[stepIndex * BALLS + (uint)hit - 1];
+    float3 normal = normalize(other.pr.xyz - b.pr.xyz);
+    item.pos = b.pr.xyz + normal * b.pr.w;
+    item.size = max(.0001, time - stepIndex / (float)HZ);
+    item.angle = stepIndex * 13.0 + body * 7 + id % 6;
+    item.color = float3(normal.xy, frac(hit));
+    break;
+}"
+40 "" 1 8 0 0 0 0 0 0 0 0 0 "return sphere(uv);"
+41 "" 13 144 0 1 1 0.75999999 1 0 0 0 0 "// @params Reach|Width|Brightness|Depth
+// @help Each ribbon follows a flight curve. Reach stretches the path and Width sets the visible stroke in pixels.
+float age = item.size;
+float a = hash(item.angle);
+float f = age / (1.85 + 1.92 * hash(item.angle + 102.5));
+float head = pow(u, 64);
+float spark = exp(-age * 12 - u * 24);
+width = k.y * (.77 + .69 * a + head * 1.75 + spark * 4);
+float fade = 1 - smoothstep(.15, 1, f);
+light = k.z * controls.w * effects.x * (.36 + item.color.z * 1.27) * fade *
+        (.49 + .78 * u + head * 5 + spark * 9);
+return item.pos + flight(item, u, id % 6, k.w) * k.x;"
+48 "" 2 4096 0 0.0140000004 0.409999996 0.0949999988 0.639999986 0 0 0 0 "// @params Size|Swirl|Drift|Light
+// @help Distribute small points through the volume. Swirl bends the field while Drift moves it through the scene.
+float3 p =
+    (float3(hash(id + 8), hash(id + 4321), hash(id + 8891)) - .5) * float3(8.6, 4.6, 8.4);
+float t = time * k.z;
+float2 a = curlField(p.xy * .69 + float2(t, p.z * .31));
+float2 b = curlField(p.yz * .82 + float2(-t * .63, p.x * .23));
+item.pos = p + k.y * float3(a.x, a.y + b.x, b.y);
+float q = hash(id + 12901);
+float z = dot(item.pos - eyeTime.xyz, forwardLens.xyz);
+item.size = k.x * (.21 + q * q * q * .82 + .91 * pow(q, 24)) * smoothstep(.44, 1.8, z);
+item.color =
+    k.w * (.045 + 4.4 * pow(hash(id + 17777), 6)) * (.73 + .27 * sin(p.y * 3 + t * 4));"
+49 "" 12 0 0 0 0 0 0 0 0 0 0 "// @help Evaluate the different trajectories at the contact age so that seeking to a frame reproduces each arc.
+// Local magnetic tracks. Distance is a function of age, independent of playback.
+float3 flight(Item e, float u, uint family, float depth) {
+    float a = hash(e.angle), b = hash(e.angle + 19), c = hash(e.angle + 71);
+    float t = u * (1 - exp(-e.size * (.89 + b * .57)));
+    float s = (c > .5 ? 1 : -1);
+    float angle = atan2(e.color.y, e.color.x + 1e-8) + family * 1.047 + .95 * b;
+    float w = (6 + 9 * a) * t;
+    float3 d;
+    if (family == 1) {
+        // Helix travelling out of the collision plane
+        d = float3(t * 2.15, .16 * sin(w), .16 * (1 - cos(w)) + .42 * t);
+    } else if (family == 2) {
+        // Scattering with a secondary deflection
+        float kink = max(0, t - .38);
+        d = float3(2 * t - kink, 1.3 * kink - .39 * t * t, -.58 * t);
+    } else if (family == 3 || family == 4) {
+        float r = .19 + .47 * b;
+        d = float3(r * sin(w) * exp(-t), r * (1 - cos(w) * exp(-t)), t * .48);
+    } else {
+        // Sweep with reversing curvature
+        d = float3(2 * t, .46 * sin(t * 5.8) + t * t * (a - .6), .32 * sin(t * 4.2));
+    }
+    d.yz *= s;
+    d.yz = turn(d.yz, 3 * b);
+    d.xy = turn(d.xy, angle);
+    d.z *= depth;
+    return d * (.55 + .79 * a) * controls.z;
+}
+// Smooth lattice potential for a divergence-free dust velocity.
+float potential(float2 p) {
+    float2 f = frac(p);
+    f = f * f * (3 - 2 * f);
+    float h = dot(floor(p), float2(1, 151));
+    return lerp(lerp(hash(h), hash(h + 1), f.x), lerp(hash(h + 151), hash(h + 152), f.x),
+                f.y);
+}
+float2 curlField(float2 p) {
+    float2 d = float2(.06, 0);
+    return float2(potential(p + d.yx) - potential(p - d.yx),
+                  potential(p - d) - potential(p + d)) /
+           .12;
+}"
+56 "" 4 0 0 0 0 0 0 0 0 0 0 "return color * (.34 + .66 * saturate(dot(n, v)));"
+57 "" 6 0 0 0.360000014 0 0 0 0 0 0 0 "// @params Reticle
+// @help Reticle controls the reference markings behind the orbital paths.
+float2 p = (uv - .5) * float2(1.7778, 1);
+float r = length(p);
+float2 cell = abs(frac(p * 11 + .5) - .5);
+float grid = 1 - smoothstep(.002, .016, min(cell.x, cell.y));
+float ring = 1 - smoothstep(.0001, .0013, abs(r - .327));
+float ticks = step(.957, cos(atan2(p.y, p.x) * 120)) * step(abs(r - .327), .007);
+float dust = step(.998, hash(dot(floor(uv * 520), float2(1, 677))));
+return .0015 + .011 * exp(-r * r * 5) +
+       k.x * (grid * .006 + ring * .012 + ticks * .021 + dust * .046);"
+64 "" 5 0 0 0 0 0 0 0 0 0 0 ""
+256 "" 9 0 0 0 4.69999981 0.119999997 0.340000004 2.0999999 0 0 0 0 ""
+257 "" 9 1580 0 0 1.88999999 0.310000002 0.170000002 2.23000002 -1.25999999 -0.819999993 -0.389999986 0 ""
+258 "" 9 5200 0 0 2.79999995 0.720000029 0.5 2.21000004 2.19000006 -0.129999995 0.0799999982 0 ""
+259 "" 9 8350 0 0 2.16000009 0.239999995 0.889999986 2.47000003 0.129999995 1.09000003 0.310000002 0 ""
+260 "" 9 9430 0 0 5.0999999 0.0500000007 1.46000004 2.42000008 0 0 0 0 ""
+261 "" 9 12360 0 0 2.24000001 0.910000026 -0.50999999 2.16000009 -0.409999996 -0.370000005 0.5 0 ""
+262 "" 9 14850 0 0 1.88999999 -0.560000002 -0.439999998 2.43000007 1.34000003 0.980000019 -0.0599999987 0 ""
+263 "" 9 16530 0 0 3.6400001 -0.280000001 0.600000024 2.21000004 0.649999976 -0.330000013 0 0 ""
+264 "" 9 24030 0 0 5.84000015 0.25 -0.680000007 2.25999999 0 0 0 0 ""
+265 "" 9 20390 0 0 2.46000004 -0.649999976 0.25 2.26999998 -0.430000007 0.550000012 -0.25 0 ""
+-1
+1.67999995 18 1 1.67999995 0.899999976 0.389999986 0.349999994 0.75999999 0.519999981 0.140000001 0.699999988 0.129999995 0 1.12 0.200000003 0.769999981 0 0 0.400000006 0.0219999999 0.219999999 0.119999997 0 0.391000003 0 1 0 0
+0
+STAGE 0 "Ball mesh"
+STAGE 1 "Trail seeds"
+STAGE 8 "Orbital solver"
+STAGE 9 "Trail mesh"
+STAGE 16 "Read motion"
+STAGE 17 "Edge glow"
+STAGE 24 "Ball finish"
+STAGE 25 "Draw trails"
+STAGE 32 "Draw balls"
+STAGE 33 "Arc seeds"
+STAGE 40 "Point mesh"
+STAGE 41 "Light arcs"
+STAGE 48 "Place stars"
+STAGE 49 "Flight paths"
+STAGE 56 "Star glow"
+STAGE 57 "Backdrop"
+STAGE 64 "Draw stars"

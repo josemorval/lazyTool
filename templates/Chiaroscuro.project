@@ -1,0 +1,119 @@
+STRATA11 24000 0
+1 0 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 0 1 0.5 1
+5 1 1 0.5 1
+5 2 1 0.5 1
+1 0 0.2 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 3 1 0.5 1
+5 4 1 0.5 1
+5 5 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 6 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 "" 1 4 0 1 0 0 0 0 0 0 0 "return float3(uv.x * 2 - 1, 0, uv.y * 2 - 1);"
+8 "" 2 1 0 1 0 0 0 0 0 0 0 "item.size = 13;
+item.color = float3(.43, .36, .29);"
+16 "" 4 0 0 1 0 0 0 0 0 0 0 "// @help Combine fine fixed grain with repeating tile seams. Tile spacing is measured in world coordinates.
+float f = hash(dot(floor(p * 220), float3(43, 13, 31)));
+float joint = max(abs(frac(p.x * .5) - .5), abs(frac(p.z * .5) - .5));
+return color * (.85 + .22 * f) * (1 - .3 * smoothstep(.494, .5, joint));"
+24 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+1 "" 1 20 0 1 0 0 0 0 0 0 0 "// @help Map UV coordinates around a box cross section. The edge transitions define its corners.
+float2 q = uv * 2 - 1;
+if (id == 0)
+    return float3(q.x * 10, q.y * 4, 0);
+if (id == 1)
+    return float3(0, q.y * 4, q.x * 8);
+float u = uv.x * 4.2;
+float side = floor(u);
+float f = clamp(frac(u) * 1.25, 0, 1) * 2 - 1;
+float2 edge = side < 1   ? float2(f, -1)
+              : side < 2 ? float2(1, f)
+              : side < 3 ? float2(-f, 1)
+                         : float2(-1, -f);
+return float3(edge.x * .27, q.y * 4, edge.y * .25);"
+9 "" 2 14 0 1 0 0 0 0 0 0 0 "// @help Select a position per ID and adjust each angle to change how the shadows overlap.
+item.pos = id == 0   ? float3(0, 4, 3.8)
+           : id == 1 ? float3(6, 4, 0)
+                     : float3(-4.3, 4, 3.52 - (id - 2) * 1.02);
+item.color = float3(.4, .36, .34);"
+17 "" 4 0 0 1 0 0 0 0 0 0 0 "float f = hash(dot(floor(p * 140), float3(43, 13, 31)));
+return color * (.87 + .22 * f);"
+25 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+2 "" 1 64 0 1 0 0 0 0 0 0 0 "return sphere(uv);"
+10 "" 2 3 0 1 0 0 0 0 0 0 0 "// @help Set the radius and center for each ball independently of the mesh resolution.
+item.size = id == 0 ? 1.12 : id == 1 ? .56 : .26;
+item.pos = id == 0   ? float3(-.6, 1.42 + .2 * sin(time * .8), .24)
+           : id == 1 ? float3(1.02, .56, -.56)
+                     : float3(1.98, .26, -.37);
+item.color = id == 0   ? float3(1.35, .116, .032)
+             : id == 1 ? float3(.025, .19, .27)
+                       : float3(.93, .68, .39);"
+18 "" 4 0 0 1 0 0 0 0 0 0 0 "// @help Combine a view-dependent reflection with the sphere tint. Change the highlight independently of the geometry.
+float3 h = normalize(v + normalize(float3(-.85, .56, -.31)));
+float rim = pow(1 - saturate(dot(n, v)), 4);
+return color * (.74 + .3 * rim) +
+       pow(saturate(dot(n, h)), id == 0 ? 32 : 100) * (id == 0 ? .33 : 3) + rim * .2;"
+26 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+3 "" 1 64 0 1 0 0 0 0 0 0 0 "return torus(uv, .022).xzy;"
+11 "" 2 2 0 1 0 0 0 0 0 0 0 "// @help Place the ring above the floor and rotate it to cast an offset shadow.
+item.size = 1.5 + id * .16;
+item.angle = .35 * sin(time * .4) + id * .55;
+item.pos = float3(-.6, 1.82, .82);
+item.color = float3(1.25, .61, .12);"
+19 "" 4 0 0 1 0 0 0 0 0 0 0 "return color * (.4 + 3 * pow(1 - saturate(dot(n, v)), 3));"
+27 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+4 "" 25 18 0 -71 29 4 1 1 .69 .4 1.3 ""
+12 "" 25 18 0 126 44 1.1 .76 .22 .48 1 1.5 ""
+20 "" 26 0 0 1.65 2.4 1.35 2 0 0 0 0 ""
+256 "" 9 0 0 2 6.8 .19 1.2 2.35 0 1.36 0 0 ""
+257 "" 9 7600 0 2 5.9 -.31 .2 2.4 -.25 1.48 0 -.3 ""
+258 "" 9 15200 0 2 6.5 .46 2.9 2.52 0 1.1 0 -.5 ""
+259 "" 9 23999 0 2 6.8 .19 1.2 2.35 0 1.36 0 0 ""
+-1
+0.7 12 1 1 0.23 1.15 0.43 0.7 0.3 0.36 0.45 0.16 1 1.06 0.18 1 1 0 0.21 0.009 0.15 0.34 0 0.423 0 2 0.8 0.25
+0
+STAGE 0 "Floor mesh"
+STAGE 8 "Floor scale"
+STAGE 16 "Floor finish"
+STAGE 24 "Draw floor"
+STAGE 1 "Block mesh"
+STAGE 9 "Place blocks"
+STAGE 17 "Stone"
+STAGE 25 "Draw blocks"
+STAGE 2 "Ball mesh"
+STAGE 10 "Place balls"
+STAGE 18 "Ball finish"
+STAGE 26 "Draw balls"
+STAGE 3 "Ring mesh"
+STAGE 11 "Place ring"
+STAGE 19 "Ring light"
+STAGE 27 "Draw ring"
+STAGE 4 "Key light"
+STAGE 12 "Rim light"
+STAGE 20 "Bounce light"

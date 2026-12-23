@@ -1,0 +1,177 @@
+STRATA11 18000 0
+1 0 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 0 1 0.5 1
+5 1 1 0.5 1
+5 2 1 0.5 1
+1 0 0.18 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 3 1 0.5 1
+5 4 1 0.5 1
+5 5 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 6 1 0.5 1
+5 7 1 0.5 1
+5 8 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 9 1 0.5 1
+5 10 1 0.5 1
+0 0 1 0.5 1
+0 "" 11 0 0 1 1 1 1 0 0 0 0 "// @outputs Haze|Jet speed|Swirl|Contrast|Glow
+// @params Jet strength|Swirl|Dye loss|Projection
+// @grid 2D
+// @help Two opposed dye jets on a fixed Eulerian grid. Raise Swirl to fold the interface, or Dye loss to shorten trails. No particles are emitted.
+#define BALLS 960
+#define WIDTH_CELLS 40
+#define HEIGHT_CELLS 24
+
+// Body represents one grid cell or one marker, depending on the solver.
+struct Body {
+    float4 pr;
+    float4 vi;
+};
+RWStructuredBuffer<Body> trajectory : register(u1);
+StructuredBuffer<Body> states : register(t8);
+Buffer<float2> drive : register(t5);
+#define HZ 90
+Body sampleBody(uint id) {
+    float tick = max(0, time * HZ);
+    uint offset = (uint)tick * BALLS + id;
+    Body current = states[offset], nextBody = states[offset + BALLS];
+    current.pr = lerp(current.pr, nextBody.pr, frac(tick));
+    current.vi = lerp(current.vi, nextBody.vi, frac(tick));
+    return current;
+}
+
+// Each cell packs velocity.xy and orange / cyan dye concentrations.
+groupshared float4 field[BALLS];
+groupshared float pressure[BALLS];
+uint index2(int2 cell) {
+    cell = clamp(cell, 0, int2(WIDTH_CELLS - 1, HEIGHT_CELLS - 1));
+    return cell.y * WIDTH_CELLS + cell.x;
+}
+
+float4 advect2(float2 pointXY) {
+    int2 cell = int2(floor(pointXY));
+    float2 f = frac(pointXY);
+    return lerp(lerp(field[index2(cell)], field[index2(cell + int2(1, 0))], f.x),
+                lerp(field[index2(cell + int2(0, 1))], field[index2(cell + 1)], f.x), f.y);
+}
+
+[numthreads(BALLS, 1, 1)]
+void solveCS(uint id : SV_GroupIndex) {
+    uint start = (uint)passData.x;
+    int2 cell = int2(id % WIDTH_CELLS, id / WIDTH_CELLS);
+    int2 horizontal = int2(1, 0), vertical = int2(0, 1);
+    uint west = index2(cell - horizontal), east = index2(cell + horizontal);
+    uint south = index2(cell - vertical), north = index2(cell + vertical);
+    Body body = (Body)0;
+    if (start)
+        body = trajectory[start * BALLS + id];
+    else
+        trajectory[id] = body;
+    float4 value = body.pr;
+    float p = body.vi.x;
+    for (uint stepIndex = start + 1; stepIndex <= (uint)passData.y; stepIndex++) {
+        float t = stepIndex / (float)HZ;
+        float2 force = drive[stepIndex] * pbdParams.xy;
+        // Trace each cell upstream and sample its four neighbours.
+        field[id] = value;
+        GroupMemoryBarrierWithGroupSync();
+        value = advect2(cell - value.xy / HZ);
+        value.xy *= .995;
+        value.zw *= exp(-.009 * pbdParams.z);
+        float2 q = cell - float2(19.5, 11.5);
+        float side = q.x < 0 ? -1 : 1;
+        float2 sourceOffset = q - side * float2(15, 4.1 * sin(1.48 * t));
+        float jet = exp(-dot(sourceOffset, sourceOffset) * .54);
+        value.xy += jet * float2(-side * 2.85, side * 1.6 * cos(1.48 * t)) * force.x;
+        value.zw = min(2.2, value.zw + jet * (side < 0 ? float2(.45, 0) : float2(0, .45)));
+        float2 eddy = q - float2(3 * sin(t * 1.34), 2 * cos(t * 1.61));
+        value.xy += force.y * float2(-eddy.y, eddy.x) * .108 * exp(-.017 * dot(eddy, eddy)) *
+                    sin(t * 1.44);
+        GroupMemoryBarrierWithGroupSync();
+        field[id] = value;
+        GroupMemoryBarrierWithGroupSync();
+        // Jacobi pressure solve. Synchronize before overwriting a neighbour.
+        float divergence =
+            .5 * (field[east].x - field[west].x + field[north].y - field[south].y);
+        [loop] for (int iteration = 0; iteration < 10; iteration++) {
+            pressure[id] = p;
+            GroupMemoryBarrierWithGroupSync();
+            p = .25 * (pressure[west] + pressure[east] + pressure[north] + pressure[south] -
+                       divergence);
+            GroupMemoryBarrierWithGroupSync();
+        }
+        pressure[id] = p;
+        GroupMemoryBarrierWithGroupSync();
+        value.xy -=
+            .5 * saturate(pbdParams.w) *
+            float2(pressure[east] - pressure[west], pressure[north] - pressure[south]);
+        if (cell.x == 0 || cell.x == 39)
+            value.x = 0;
+        if (cell.y == 0 || cell.y == 23)
+            value.y = 0;
+        value.xy = clamp(value.xy, -36, 36);
+        body.pr = value;
+        body.vi = float4(p, divergence, length(value.xy), 0);
+        trajectory[stepIndex * BALLS + id] = body;
+        GroupMemoryBarrierWithGroupSync();
+    }
+}
+// Bicubic reconstruction for the image. Simulation uses bilinear advection.
+float4 cubicWeights(float u) {
+    float v = 1 - u;
+    return float4(-u * v * v, 2 - 5 * u * u + 3 * u * u * u, 2 - 5 * v * v + 3 * v * v * v,
+                  -v * u * u) *
+           .5;
+}
+
+float4 dyeAt(float2 q) {
+    int2 cell = int2(floor(q));
+    float4 wx = cubicWeights(frac(q.x)), wy = cubicWeights(frac(q.y));
+    float4 dye = 0;
+    [unroll] for (int y = 0; y < 4; y++)[unroll] for (int x = 0; x < 4; x++) {
+        dye += wx[x] * wy[y] * sampleBody(index2(cell + int2(x, y) - 1)).pr;
+    }
+    return dye;
+}"
+8 "" 6 0 0 1 .41 0 0 0 0 0 0 "// @params Color gain|Flow lines|Grid overlay|Speed view
+// @help Cyan and orange show the two transported dyes. Raise Grid overlay to see the fixed cells or Speed view to inspect velocity.
+float2 cell = (uv - float2(0, .03)) * float2(40, 25) - .5;
+float4 state = dyeAt(cell);
+float2 dye = max(0, state.zw);
+float speed = length(state.xy) * .055;
+float2 spacing = abs(frac(cell + .5) - .5);
+float lines = smoothstep(.45, .49, max(spacing.x, spacing.y));
+float ink = dye.x + dye.y;
+float contour = pow(.5 + .5 * cos(ink * 21 - speed * 1.7), 9);
+float3 pigment = dye.x * float3(1.58, .23, .041) + dye.y * float3(.012, .68, 1.15);
+float3 result =
+    float3(.006, .013, .028) + pigment * k.x * (.72 + speed * .28 + contour * k.y);
+result += float3(.043, .16, .22) * speed;
+result = lerp(result, speed *float3(.25, .68, .99), saturate(k.w));
+return result + lines * k.z * .21;"
+-1
+0 0 1 1 .105 .94 .57 .72 .16 .3 .38 .08 1 1.03 .18 1 1 0 .11 .003 .05 .09 0 .48 0 1 1 .22
+0
+STAGE 0 "Dye solver"
+STAGE 8 "Ink and flow"

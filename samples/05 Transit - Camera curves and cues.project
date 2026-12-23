@@ -1,0 +1,81 @@
+STRATA11 12000 4
+1 0 .76 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+2 0 1.15 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+3 0 .25 .34 1
+0 0 1 .5 1
+0 0 1 .5 1
+4 1 1.38 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+5 7 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+1 1.5 1.5
+1 4.2 1.05
+1 7.3 1.45
+1 9.7 1.35
+0 "" 1 84 0 0 0 0 0 0 0 0 0 "// @help Turn the default horizontal torus upright so the camera looks through it.
+return torus(uv, .046).xzy;"
+8 "" 2 28 0 0.66 0.72 0 0 0 0 0 0 "// @params Spacing|Spin
+// @help controls.x comes from Params. controls.y follows a keyed curve. Open Timeline to compare them.
+float z = (float(id) - 11) * k.x;
+float phase = z * .82 + time * k.y;
+item.pos = float3(.43 * sin(phase), .27 * cos(phase), z);
+item.size = 1.36 + .19 * cos(2 * phase) * controls.x;
+item.color = lerp(float3(.036, .4, 1), float3(1, .125, .02), .5 + .5 * cos(z * 1.6 - time)) *
+             controls.y;
+item.angle = .05 * cos(phase);"
+16 "" 4 0 0 0 0 0 0 0 0 0 0 "// @help Keep the edges luminous. The Pulse clip multiplies the emission of all rings.
+return color * (.09 + pow(1 - saturate(dot(n, v)), 2) * 1.3) * controls.x;"
+24 "" 5 0 0 0 0 0 0 0 0 0 0 ""
+7 "" 6 0 0 0 0 0 0 0 0 0 0 "// @help Mix a dark horizon and a cool halo in normalized screen space.
+float2 q = uv - float2(.48, .43);
+return float3(.003, .005, .014) + float3(.024, .045, .086) * exp(-9 * dot(q, q));"
+256 "" 9 0 0 2 11 0.13 0.48 1.8 0 0 0 0 ""
+257 "" 9 3700 0 2 6 0.012 0.06 1.95 0 0 0 0 ""
+258 "" 9 6600 0 0 3 0 0.1 1.55 0 0 0 0 ""
+259 "" 9 7500 0 1 7 -0.94 1.7 1.9 0 0 0 0 ""
+260 "" 9 11999 0 2 11 0.42 1.3 1.8 0 0 0 0 ""
+-1
+0 0 1 1 .37 .83 .52 .72 0 0 0 .28 0 1 .18 1 1 0 .21 .008 .13 0 0 .5 0 1 0 0
+5
+8 0 2 .55
+8 3000 2 1.9
+8 6400 0 .62
+8 7500 1 1.85
+8 11999 2 .55
+STAGE 0 "Bore profile"
+STAGE 8 "Pulse tunnel"
+STAGE 16 "Light ribs"
+STAGE 24 "Draw copies"
+STAGE 7 "Midnight"
+STAGE 256 "Approach"
+STAGE 257 "Enter"
+STAGE 258 "Hold"
+STAGE 259 "Side cut"
+STAGE 260 "Return"

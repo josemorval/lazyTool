@@ -1,0 +1,141 @@
+STRATA11 22000 0
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 "" 12 0 0 0 0 0 0 0 0 0 0 "// Helpers for the relaxed graph.
+float3 palette(float t) {
+    return lerp(float3(.22,.55,1.0), float3(.95,.95,1.0), t);
+}
+"
+8 "" 17 64 0 2.05 0.22 1.45 0.55 0 0 0 0 "// @params Spring|Repel|Damping|Drift
+// Overdamped network relaxation. Each point is pushed away by all others
+// and tethered to its two nearest neighbours.
+if (reset) {
+    float a = 2 * PI * hash(id * 3.1 + 1);
+    float z = lerp(-1.0, 1.0, hash(id * 5.3 + 2));
+    float r = 1.8 * pow(hash(id * 7.1 + 3), .45) * sqrt(saturate(1 - z * z));
+    item.pos = float3(cos(a) * r, z * 1.5, sin(a) * r);
+    item.size = .11 * (.75 + .5 * hash(id + 11));
+    item.color = palette(hash(id + 37));
+    item.angle = hash(id + 91) * 2 * PI;
+} else {
+    float3 p = item.pos;
+    float3 force = -0.28 * p;
+    uint n1 = id, n2 = id;
+    float d1 = 1e9, d2 = 1e9;
+
+    [loop] for (uint j = 0; j < count; ++j) if (j != id) {
+        float3 dp = source[j].pos - p;
+        float r2 = max(1e-4, dot(dp, dp));
+        float r = sqrt(r2);
+        float3 dir = dp / r;
+
+        // Soft pairwise repulsion.
+        force -= k.y * dir / (0.09 + r2);
+
+        if (r < d1) {
+            d2 = d1; n2 = n1;
+            d1 = r;  n1 = j;
+        } else if (r < d2) {
+            d2 = r;  n2 = j;
+        }
+    }
+
+    float rest = .82 + .18 * hash(id + 7);
+    if (n1 != id) {
+        float3 dp = source[n1].pos - p;
+        float r = max(1e-4, length(dp));
+        force += k.x * (r - rest) * dp / r;
+    }
+    if (n2 != id) {
+        float3 dp = source[n2].pos - p;
+        float r = max(1e-4, length(dp));
+        force += .65 * k.x * (r - 1.15 * rest) * dp / r;
+    }
+
+    // Very small breathing drift so the structure keeps moving.
+    force += k.w * .18 * float3(
+        sin(time * .41 + item.angle),
+        sin(time * .33 + item.angle * 1.7),
+        sin(time * .29 - item.angle * 1.3)
+    );
+
+    p += dt * force;
+    p *= 1 - saturate(k.z * dt * .18);
+
+    item.pos = p;
+    item.size = .11 * (.75 + .5 * hash(id + 11));
+    item.color = palette(hash(id + 37));
+    item.angle += dt * (.15 + .2 * hash(id + 101));
+}"
+16 "pts" 14 0 0 0 0 0 0 0 0 0 0 ""
+24 "" 1 6 0 0 0 0 0 0 0 0 0 "return sphere(uv);"
+32 "" 4 0 0 1.0 1.0 0 0 0 0 0 0 "// @params Rim|Tint
+float fres = pow(1 - saturate(dot(n, v)), 2.5);
+float3 base = color * (.42 + .58 * fres * k.x);
+return lerp(base, base * float3(.95, .98, 1.08), k.y * .35);"
+40 "" 5 0 0 0 0 0 0 0 0 0 0 ""
+1 "pts" 15 0 0 0 0 0 0 0 0 0 0 ""
+9 "" 13 6 0 64 1.2 1.55 0.85 0 0 0 0 "// @params PointCount|Width|Max distance|Brightness
+uint total = (uint)max(1.0, k.x);
+float3 p = item.pos;
+uint best = id;
+float bestD = 1e9;
+[loop] for (uint j = 0; j < total; ++j) if (j != id) {
+    float3 d = buf_pts[j].pos - p;
+    float r2 = dot(d, d);
+    if (r2 < bestD) { bestD = r2; best = j; }
+}
+float dist = sqrt(bestD);
+if (best == id || dist > k.z) {
+    width = 0;
+    light = 0;
+    return p;
+}
+float3 q = buf_pts[best].pos;
+float taper = .8 + .2 * sin(u * PI);
+width = k.y * taper;
+light = (.35 + .65 * exp(-dist * .7)) * k.w * .5 * (item.color + buf_pts[best].color);
+return lerp(p, q, u);"
+2 "" 6 0 0 0 0 0 0 0 0 0 0 "return float3(0,0,0);"
+10 "" 25 20 0 -35 34 2.3 0.75 0.85 0.93 1.0 1.35 ""
+18 "" 25 1 0 128 18 0.95 0.0 0.45 0.55 0.95 0.0 ""
+256 "" 9 0 0 2 6.8 -0.22 0.45 2.0 0 0 0 0 ""
+257 "" 9 12000 0 2 6.8 0.42 0.65 2.0 0 0 0 0 ""
+258 "" 9 21000 0 2 6.6 1.0 0.38 2.0 0 0 0 0 ""
+-1
+0 0 1 1 0 1 0.55 0.7 0 0 0 0 0 1 0.22 1 1 0 0 0 0 0 0 0.5 0 2 0 0
+0

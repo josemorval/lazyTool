@@ -1,0 +1,82 @@
+STRATA11 16000 0
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 "" 1 64 0 0 0 0 0 0 0 0 0 "return sphere(uv);"
+2 "" 6 0 0 0 0 0 0 0 0 0 0 "// @help Distance from the center controls the background falloff. Change the two colors to isolate the silhouette.
+float2 q = uv - .5;
+return float3(.003, .005, .012) + float3(.025, .035, .065) * exp(-9 * dot(q, q));"
+8 "" 2 384 0 2.05999994 0.0549999997 1 0.349999994 0 0 0 0 "// @params Radius|Bead size|Glow|Spin
+// @help The first 256 IDs trace two opposing helices. The remaining beads make the connecting rungs.
+float a, y, side;
+if (id < 256) {
+    float u = (id % 128) / 127.0;
+    side = (id < 128) ? 1.0 : -1.0;
+    a = u * 4 * PI + time * k.w;
+    y = (u - .5) * 5.0;
+    item.pos = float3(cos(a) * side * k.x, y, sin(a) * side * k.x);
+    item.size = k.y * (.85 + .22 * sin(a * 2));
+    item.color = k.z * (side > 0 ? float3(.05, .65, 1.4) : float3(1.4, .28, .045));
+} else {
+    float u = ((id - 256) / 8) / 15.0;
+    float f = ((id - 256) % 8) / 7.0;
+    a = u * 4 * PI + time * k.w;
+    y = (u - .5) * 5.0;
+    float r = (2 * f - 1) * k.x;
+    item.pos = float3(cos(a) * r, y, sin(a) * r);
+    item.size = k.y * .48;
+    item.color = k.z * lerp(float3(1, .17, .035), float3(.035, .48, 1), f) *
+                 (.5 + .5 * pow(.5 + .5 * sin(time * 2 - u * 12), 3));
+}
+item.angle = 0;"
+16 "" 4 0 0 1 0 0 0 0 0 0 0 "// @params Emission
+// @help Scale the light emitted by the beads while preserving the two strand colors.
+float3 L = normalize(float3(-.4, .8, -.6));
+float rim = pow(1 - saturate(dot(n, v)), 3);
+float spec = pow(saturate(dot(reflect(-L, n), v)), 36);
+return color * (.24 + .65 * saturate(dot(n, L)) + rim * .6) * k.x + spec * .9;"
+24 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+256 "" 9 0 0 1 9 0 0.400000006 1.79999995 0 0 0 0 ""
+257 "" 9 8000 0 1 8 0.800000012 1.10000002 1.79999995 0 0 0 0 ""
+258 "" 9 15999 0 1 9 1.60000002 0.400000006 1.79999995 0 0 0 0 ""
+-1
+1 13 1 1 0.319999993 0.920000017 0.550000012 0.709999979 1 1 1 0.280000001 0 1 0.180000007 1 1 0 0.239999995 0.0179999992 0.180000007 0.180000007 0 0.391000003 0 1 0 0 
+0
+STAGE 0 "Bead mesh"
+STAGE 2 "Sky gradient"
+STAGE 8 "Helix paths"
+STAGE 16 "Bead light"
+STAGE 24 "Draw helix"

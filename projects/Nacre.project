@@ -1,0 +1,132 @@
+STRATA11 16000 0
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 "" 12 0 0 0 0 0 0 0 0 0 0 "// @help The drops and the engraved lines share this traveling wave.
+float tide(float2 q) {
+    float r = length(q);
+    return .2 * sin(3 * r - time * 1.1 + q.x) * smoothstep(.7, 3, r) +
+           .32 * sin(q.y * 1.7 + q.x + .55 * time) * smoothstep(1, 4, r) -
+           .48 * exp(-r * r * 4) + .065 * q.x + .018 * r * r + 4 * smoothstep(7, 11, r);
+}
+float course(float a) {
+    return 1 + .08 * sin(3 * a + .48 * time) + .045 * sin(5 * a - .8 * time);
+}
+float3 pearl() { return float3(0, .64 + .1 * sin(time * 1.2), 0); }"
+1 "" 1 180 0 0 0 0 0 0 0 0 0 "float2 q = (uv - .5) * 24;
+return float3(q.x, tide(q), q.y);"
+2 "" 1 7 0 0 0 0 0 0 0 0 0 "return sphere(uv);"
+3 "" 1 42 0 0 0 0 0 0 0 0 0 "// @flat
+return sphere(uv);"
+9 "" 2 1 0 0 0 0 0 0 0 0 0 "item.size = 1;
+item.pos = 0;
+item.color = 1;
+item.angle = 0;"
+10 "" 2 2700 0 0.720000029 0.023 0 0 0 0 0 0 "// @params Speed|Size
+// @help Quantize the orbit to match the grooves. Inner rings travel faster.
+float r = (8 + floor(hash(id + 48) * 90)) / 14;
+float a = hash(id + 18) * 6.283 + time * k.x / (.65 + r);
+float2 q = float2(1.31579 * cos(a), sin(a)) * r * course(a);
+item.size = k.y * (.2 + pow(hash(id + 170), 4));
+item.pos = float3(q.x, tide(q) + item.size * .6, q.y);
+item.angle = 0;
+item.color = .25 + pow(hash(id + 320), 12) * 6;"
+11 "" 2 1 0 0 0 0 0 0 0 0 0 "item.size = .37;
+item.pos = pearl();
+item.angle = time * .27;
+item.color = 1;"
+17 "" 4 0 0 14 1.35000002 0 0 0 0 0 0 "// @params Pitch|Intensity
+// @help Integrate each fine ring over the pixel footprint to keep it stable during the dolly.
+float2 q = p.xz * float2(.76, 1);
+float a = atan2(q.y, q.x);
+float r = length(q) / course(a);
+float x = r * k.x;
+float w = max(.025, fwidth(x));
+float filament = saturate((.045 + w * .5 - abs(frac(x + .5) - .5)) / w) * min(1, .11 / w);
+float glow = pow(.5 + .5 * cos(r * 10 - time * 1.1 + sin(a * 3)), 4);
+float key = pow(saturate(dot(reflect(-v, n), normalize(float3(-.25, .44, .86)))), 8);
+float light = .009 + .065 * glow + key * .42 +
+              filament * k.y * (.15 + glow + key) * (.56 + .44 * sin(17 * r + 2 * a - time));
+return float3(.72, .93, 1) * lerp(.003, light, smoothstep(.42, .61, r));"
+18 "" 4 0 0 0 0 0 0 0 0 0 0 "float spec = pow(saturate(dot(n, normalize(v + float3(-.44, .78, -.2)))), 14);
+return float3(.75, .95, 1) * color * (.24 + spec * 19 + pow(1 - saturate(dot(n, v)), 2) * 3);"
+19 "" 4 0 0 1.49000001 22 0 0 0 0 0 0 "// @params Index|Veins
+// @help Fold a refracted direction through several layers of moving mineral veins.
+float3 ray = refract(-v, n, 1 / k.x);
+float3 q = normalize(p - pearl()) + ray * 1.54;
+float shine = 0;
+for (int j = 0; j < 5; j++) {
+    q.xy = turn(q.xy, .81 + .12 * sin(time * .8));
+    q.yz = turn(q.yz, 1.14);
+    float f = sin(k.y * q.x + sin(7 * q.z + time)) + cos(13 * q.y - time * .55);
+    shine += .48 * exp(-abs(f) * 12) + .035 * f;
+    q = abs(q) - .37;
+}
+float3 h = reflect(-v, n);
+float band = pow(saturate(1 - abs(h.y - .45) * 3), 4);
+return float3(.75, .91, 1) *
+       (.055 + abs(shine) + band * .72 + pow(1 - saturate(dot(n, v)), 3) * .84);"
+25 "" 5 0 0 0 0 0 0 0 0 0 0 ""
+26 "" 5 0 0 0 0 0 0 0 0 0 0 ""
+27 "" 5 0 0 0 0 0 0 0 0 0 0 ""
+256 "" 9 0 0 2 5 -0.50999999 1.54999995 2.0999999 0 0.469999999 0 -0.0799999982 ""
+257 "" 9 5400 0 2 4 0.0299999993 1.29999995 2.32999992 0 0.469999999 0 -0.0799999982 ""
+258 "" 9 10700 0 2 4.69999981 0.74000001 2.98000002 2.5 0 0.469999999 0 -0.0799999982 ""
+259 "" 9 15999 0 2 6 1.44000006 1.95000005 2.20000005 0 0.469999999 0 -0.0799999982 ""
+260 "" 9 8873 0 2 4.3730979 0.487961054 2.51873231 2.46842599 -0.2781156 -0.325903952 -0.147615954 -0.0799999982 ""
+261 "" 9 10024 0 2 2.47021985 0.223055765 1.95933759 2.49403024 -0.0928553864 -0.157304913 0.145341128 -0.0799999982 ""
+-1
+0.596000016 4.3829999 2 0.720000029 0.25999999 2.97600007 0.592999995 0.980000019 2.25200009 0.289999992 1.31799996 2.36899996 2 0.754999995 0.185000002 0.721000016 1.005 0.141000003 0.483999997 0.0829999968 1.25699997 0.521000028 0.00300000003 0.372999996 50 8 1 0.625999987 
+0
+FRINGE 1.68200004 0.515999973 0.510999978 1
+DOF 2
+STAGE 0 "Liquid silver"
+STAGE 1 "Rolling surface"
+STAGE 2 "Dew mesh"
+STAGE 3 "Cut crystal"
+STAGE 9 "Single sheet"
+STAGE 10 "Orbiting drops"
+STAGE 11 "Levitation"
+STAGE 17 "Platinum grooves"
+STAGE 18 "Pin lights"
+STAGE 19 "Internal echoes"
+STAGE 25 "Etch"
+STAGE 26 "Scatter"
+STAGE 27 "Crown"
+STAGE 256 "Drift"
+STAGE 257 "Drift"
+STAGE 258 "Drift"
+STAGE 259 "Drift"

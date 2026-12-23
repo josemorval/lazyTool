@@ -1,0 +1,116 @@
+STRATA11 26000 0
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 "" 12 0 0 1 0 0 0 0 0 0 0 "// Three procedural growth regimes on a fixed sphere.
+// A2 is slot 8; its controls are shared with the Material.
+float gsColony(float3 q, float3 center, float t, float birth, float speed) {
+    float age = max(0.0, t-birth);
+    float r = age*speed;
+    float d = length(q-center);
+    return smoothstep(0.0,.38,age)*(1.0-smoothstep(r-.09,r+.11,d));
+}
+float4 gsField(float3 n, float t, float detail) {
+    float3 q = normalize(n+.11*sin(n.yzx*6.1+float3(1.2,3.7,5.1)));
+    float cover = gsColony(q,float3(0,0,-1),t,.35,.30);
+    cover = max(cover,gsColony(q,float3(.8,.6,0),t,1.3,.25));
+    cover = max(cover,gsColony(q,float3(-.6,.8,0),t,2.0,.27));
+    cover = max(cover,gsColony(q,float3(0,-.8,.6),t,2.7,.28));
+    cover = max(cover,gsColony(q,float3(.6,0,.8),t,3.5,.26));
+    float3 z = q*detail+.65*sin(q.zxy*5.2+float3(.2,2.1,4.2));
+    float g = dot(sin(z),cos(z.yzx));
+    float ridge = exp(-2.6*abs(g));
+    float lobe = .5+.5*sin(dot(q,float3(9.0,7.0,-5.0))+1.5*sin(q.z*9.0));
+    float peak = saturate(.5+dot(cos(z*1.35+float3(.3,1.7,2.8)),float3(.1666667,.1666667,.1666667)));
+    float spike = pow(peak,7.0);
+    float folds = smoothstep(7.0,13.0,t);
+    float crystal = smoothstep(15.0,21.0,t);
+    float softH = .12+.52*lobe+.10*ridge;
+    float foldH = .08+.76*ridge+.10*lobe;
+    float crystalH = .07+.18*ridge+1.25*spike;
+    float relief = cover*lerp(lerp(softH,foldH,folds),crystalH,crystal);
+    return float4(cover,ridge,spike,relief);
+}"
+1 "" 6 0 0 1 0 0 0 0 0 0 0 "return float3(0,0,0);"
+8 "" 1 128 0 1.04999995 0.779999971 1 11 0 0 0 0 "// @params Radius|Relief|Speed|Detail
+float3 unitDir = sphere(uv);
+float4 field = gsField(unitDir,max(0.0,time*k.z),clamp(k.w,2.0,22.0));
+return unitDir*(max(.1,k.x)+max(0.0,k.y)*field.w);"
+9 "" 25 6 0 -40 32 2.5 1 0.829999983 0.939999998 1 1.14999998 ""
+16 "" 2 1 0 2 0.209999993 0 0 0 0 0 0 "item.pos = float3(0,0,0);
+item.size = 1.0;
+item.angle = .12*time;
+item.color = float3(1,1,1);"
+17 "" 25 6 0 135 18 1.35000002 0 1 0.629999995 0.330000013 1 ""
+24 "" 4 0 0 0.449999988 0.319999993 0.699999988 0 0 0 0 0 "// @params Specular|Rim|Front glow
+// Keep the Surface in A2, or update this slot reference.
+float4 controlsGS = args[8];
+float t = max(0.0,time*controlsGS.z);
+float4 field = gsField(sphere(uv),t,clamp(controlsGS.w,2.0,22.0));
+float folds = smoothstep(7.0,13.0,t);
+float crystal = smoothstep(15.0,21.0,t);
+float3 skin = float3(.075,.16,.21);
+float3 living = lerp(float3(.025,.16,.14),float3(.26,.65,.43),.25+.75*field.y);
+float3 folded = lerp(float3(.025,.08,.105),float3(.32,.70,.78),field.y);
+float3 mineral = lerp(float3(.09,.15,.23),float3(1.05,.72,.35),saturate(field.z*2.7+.23*field.y));
+float3 colony = lerp(lerp(living,folded,folds),mineral,crystal);
+float3 col = lerp(skin,colony,field.x);
+float rim = pow(1.0-saturate(dot(n,v)),3.0);
+float3 L = normalize(suns[0].dir.xyz+float3(0,.0001,0));
+float spec = pow(saturate(dot(reflect(-L,n),v)),44.0);
+float edge = 4.0*field.x*(1.0-field.x);
+col += max(0.0,k.x)*spec*float3(.85,.95,1.0);
+col += max(0.0,k.y)*rim*float3(.25,.55,.72);
+col += max(0.0,k.z)*edge*float3(.22,.85,.53);
+return col;"
+32 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+256 "" 9 0 0 2 5.3499999 -0.200000003 0.449999988 2 0 0 0 0 ""
+257 "" 9 12500 0 2 5.6500001 0.430000007 0.649999976 2.0999999 0 0 0 0 ""
+258 "" 9 25500 0 2 5.75 0.949999988 0.5 2.1500001 0 0 0 0 ""
+-1
+0 0 1 1 0.159999996 0.920000017 0.550000012 0.709999979 0 0 0 0 0 1 0.180000007 1 1 0 0.119999997 0 0.100000001 0.150000006 0 0.5 0 1 0 0 
+0
+STAGE 0 "Growth field"
+STAGE 1 "Black sky"
+STAGE 8 "Living sphere / controls"
+STAGE 9 "Key / shadows"
+STAGE 16 "One organism"
+STAGE 17 "Warm rim"
+STAGE 24 "Wet mineral / veins"
+STAGE 32 "Draw growth"
+STAGE 256 "Opening closeup"
+STAGE 257 "Growing organism"
+STAGE 258 "Mineral form"

@@ -1,0 +1,235 @@
+STRATA11 18000 0
+1 0 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 0 1 0.5 1
+5 1 1 0.5 1
+5 2 1 0.5 1
+1 0 0.18 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 3 1 0.5 1
+5 4 1 0.5 1
+5 5 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 6 1 0.5 1
+5 7 1 0.5 1
+5 8 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 9 1 0.5 1
+5 10 1 0.5 1
+0 0 1 0.5 1
+0 "" 11 0 0 1 1 1.2 1 0 0 0 0 "// @outputs Haze|Heat|Wind|Extinction|Lighting
+// @params Buoyancy|Crosswind|Dissipation|Pressure
+// @grid 3D
+// @help The 10 cubed lattice stores velocity and density in pr, plus heat, pressure and lighting in vi. More heat accelerates the rising plume.
+#define SIDE 10
+#define BALLS 1000
+
+// Body represents one grid cell or one marker, depending on the solver.
+struct Body {
+    float4 pr;
+    float4 vi;
+};
+RWStructuredBuffer<Body> trajectory : register(u1);
+StructuredBuffer<Body> states : register(t8);
+Buffer<float2> drive : register(t5);
+#define HZ 90
+Body sampleBody(uint id) {
+    float tick = max(0, time * HZ);
+    uint offset = (uint)tick * BALLS + id;
+    Body current = states[offset], nextBody = states[offset + BALLS];
+    current.pr = lerp(current.pr, nextBody.pr, frac(tick));
+    current.vi = lerp(current.vi, nextBody.vi, frac(tick));
+    return current;
+}
+
+uint cellIndex(int3 cell) {
+    cell = clamp(cell, 0, SIDE - 1);
+    return cell.x + SIDE * (cell.y + SIDE * cell.z);
+}
+
+int3 gridCoord(uint id) {
+    return int3(id % SIDE, (id / SIDE) % SIDE, id / (SIDE * SIDE));
+}
+
+int3 corner(int i) {
+    return int3(i & 1, (i >> 1) & 1, (i >> 2) & 1);
+}
+
+float weight3(float3 local, int3 offset) {
+    float3 w = lerp(1 - local, local, offset);
+    return w.x * w.y * w.z;
+}
+
+groupshared float4 field[BALLS];
+groupshared float heat[BALLS];
+groupshared float pressure[BALLS];
+
+[numthreads(BALLS, 1, 1)]
+void solveCS(uint id : SV_GroupIndex) {
+    uint start = (uint)passData.x;
+    int3 cell = gridCoord(id);
+    int3 X = int3(1, 0, 0), Y = int3(0, 1, 0), Z = int3(0, 0, 1);
+    uint xm = cellIndex(cell - X), xp = cellIndex(cell + X);
+    uint ym = cellIndex(cell - Y), yp = cellIndex(cell + Y);
+    uint zm = cellIndex(cell - Z), zp = cellIndex(cell + Z);
+    Body state = (Body)0;
+    if (start)
+        state = trajectory[start * BALLS + id];
+    else
+        trajectory[id] = state;
+    float4 smoke = state.pr;
+    float temperature = state.vi.x;
+    float p = state.vi.y;
+    [loop] for (uint tick = start + 1; tick <= (uint)passData.y; tick++) {
+        float t = tick / (float)HZ;
+        float2 force = drive[tick] * pbdParams.xy;
+        // Trace backwards through velocity and gather density and heat together.
+        field[id] = smoke;
+        heat[id] = temperature;
+        GroupMemoryBarrierWithGroupSync();
+        float3 upstream = cell - smoke.xyz / HZ;
+        int3 baseCell = int3(floor(upstream));
+        smoke = 0;
+        temperature = 0;
+        [unroll] for (int tap = 0; tap < 8; tap++) {
+            int3 offset = corner(tap);
+            float w = weight3(frac(upstream), offset);
+            uint index = cellIndex(baseCell + offset);
+            smoke += w * field[index];
+            temperature += w * heat[index];
+        }
+        GroupMemoryBarrierWithGroupSync();
+        // A slowly circling nozzle injects warm smoke near the bottom.
+        float3 local = cell - float3(4.5 + .81 * sin(2 * t), .96, 4.5 + .74 * cos(1.7 * t));
+        float jet = exp(-dot(local, local) * 1.37);
+        smoke.w = min(1.8, smoke.w * exp(-.009 * pbdParams.z) + jet * .34);
+        temperature = min(1.55, temperature * .981 + jet * .41);
+        smoke.xyz *= .989;
+        smoke.y += temperature * force.x * .36;
+        smoke.xz +=
+            force.y * .094 *
+            float2(sin(1.8 * t + cell.y * .77 + cell.z * .48), cos(1.35 * t - cell.x * .74));
+        smoke.xyz = clamp(smoke.xyz, -12, 12);
+        if (cell.y == 9 || cell.y == 0) {
+            smoke.w *= .73;
+            temperature *= .68;
+        }
+        field[id] = smoke;
+        GroupMemoryBarrierWithGroupSync();
+        float divergence = .5 * (field[xp].x - field[xm].x + field[yp].y - field[ym].y +
+                                 field[zp].z - field[zm].z);
+        // Jacobi solve with an open top. Keep all threads at the same barriers.
+        [loop] for (int iteration = 0; iteration < 8; iteration++) {
+            pressure[id] = p;
+            GroupMemoryBarrierWithGroupSync();
+            float sum = pressure[xp] + pressure[xm] + pressure[yp] + pressure[ym] +
+                        pressure[zp] + pressure[zm];
+            p = cell.y == 9 ? 0 : (sum - divergence) / 6;
+            GroupMemoryBarrierWithGroupSync();
+        }
+        pressure[id] = p;
+        GroupMemoryBarrierWithGroupSync();
+        smoke.xyz -= .5 * saturate(pbdParams.w) *
+                     float3(pressure[xp] - pressure[xm], pressure[yp] - pressure[ym],
+                            pressure[zp] - pressure[zm]);
+        if (cell.x == 0 || cell.x == 9)
+            smoke.x = 0;
+        if (cell.z == 0 || cell.z == 9)
+            smoke.z = 0;
+        if (cell.y == 0)
+            smoke.y = 0;
+        // Estimate transmittance toward the upper left light once per voxel.
+        float thickness = field[xm].w + field[yp].w + field[cellIndex(cell + Y - X)].w;
+        state.pr = smoke;
+        state.vi = float4(temperature, p, exp(-thickness * 1.14), 0);
+        trajectory[tick * BALLS + id] = state;
+        GroupMemoryBarrierWithGroupSync();
+    }
+} float3 smokeAt(float3 q) {
+    int3 baseCell = int3(floor(q));
+    float3 result = 0;
+    uint frameIndex = (uint)(time * HZ) * BALLS;
+    [unroll] for (int tap = 0; tap < 8; tap++) {
+        int3 offset = corner(tap);
+        Body state = states[frameIndex + cellIndex(baseCell + offset)];
+        result += weight3(frac(q), offset) * float3(state.pr.w, state.vi.x, state.vi.z);
+    }
+    return result;
+}"
+1 "" 12 0 0 1 0 0 0 0 0 0 0 "// @help Moving detail warps sample positions between coarse cells. This affects the rendered wisps only.
+float3 swirl(float3 q) {
+    float3 v = q * 1.9 + float3(time * .61, -time * 2.8, time * .74);
+    return sin(v.yzx + sin(v.zxy)) * cos(v.zxy) + .39 * sin(2.17 * v.zxy + cos(3 * v.yzx)) +
+           .16 * cos(v.yzx * 5.4);
+}"
+8 "" 6 0 0 1 0 0 0 0 0 0 0 "float2 q = uv - .5;
+return float3(.003, .007, .015) + float3(.032, .064, .113) * exp(-9 * dot(q, q));"
+16 "" 27 48 0 1.35 .82 .81 1 0 0 0 0 "// @params Extinction|Curl detail|Hot core|Sky light
+// @help March between the entry and exit of a 3D volume. Raise Ray samples to suppress bands, or set Curl detail to zero to inspect the raw density.
+float2 screen = (uv * 2 - 1) * float2(rightAspect.w, -1) / forwardLens.w;
+float3 ray = normalize(forwardLens.xyz + screen.x * rightAspect.xyz + screen.y * upFocus.xyz);
+float3 eye = eyeTime.xyz;
+// Intersect the actual camera ray with the cube and clip at opaque geometry.
+float3 safeDir = lerp(-1.0, 1.0, step(0, ray)) * max(abs(ray), .00001);
+float3 a = (-5 - eye) / safeDir, b = (5 - eye) / safeDir;
+float3 nearPlane = min(a, b), farPlane = max(a, b);
+float enter = max(0, max(nearPlane.x, max(nearPlane.y, nearPlane.z)));
+float exitAt = min(farPlane.x, min(farPlane.y, farPlane.z));
+float depth = inputFrame.SampleLevel(linearClamp, uv, 0).w;
+exitAt = min(exitAt, depth / max(.01, dot(ray, forwardLens.xyz)));
+if (exitAt <= enter)
+    return color;
+float stepSize = (exitAt - enter) / passData.y;
+float jitter = hash(dot(floor(uv * float2(1280, 720)), float2(17, 29)));
+float transmission = 1;
+float3 radiance = 0;
+[loop] for (int j = 0; j < (int)passData.y; j++) {
+    float3 pos = eye + ray * (enter + (j + jitter) * stepSize);
+    float3 edgeFade = 1 - smoothstep(float3(2.7, 3.8, 2.7), 5, abs(pos));
+    float3 warp = swirl(pos);
+    float3 volume = smokeAt(pos + 4.5 + warp * k.y);
+    // Shape filaments without adding smoke outside the transported density.
+    float fold =
+        sin(4.5 * pos.x + 2.6 * warp.z) * sin(pos.y * 3.4 + 3 * warp.x - time * 2) + warp.y;
+    float density = volume.x * edgeFade.x * edgeFade.y * edgeFade.z;
+    density *= smoothstep(.064, .31, density + .113 * k.y * fold) * (.78 + .36 * k.y * fold);
+    float opacity = 1 - exp(-max(0, density * k.x * controls.z) * stepSize);
+    float3 cool = float3(.018, .04, .087) + float3(.4, .65, .95) * volume.z * volume.z * k.w;
+    float3 hot = float3(1.8, .46, .085) * pow(max(0, volume.y), 1.6) * k.z;
+    radiance += transmission * opacity * (cool + hot) * controls.w;
+    transmission *= 1 - opacity;
+    if (transmission < .008)
+        break;
+}
+return color * transmission + radiance;"
+256 "" 9 0 0 2 14 -0.55 .84 2.45 0 -.16 0 0 ""
+257 "" 9 8200 0 2 14 0.68 .84 2.45 0 -.16 0 0 ""
+258 "" 9 17999 0 2 14 2.31 .84 2.45 0 -.16 0 0 ""
+-1
+0 0 1 1 .105 .94 .57 .72 .16 .3 .38 .08 1 1.03 .18 1 1 0 .11 .003 .05 .09 0 .48 0 1 1 .22
+0
+STAGE 0 "Smoke grid"
+STAGE 1 "Fine eddies"
+STAGE 8 "Night sky"
+STAGE 16 "Smoke march"
+STAGE 256 "Plume orbit"
+STAGE 257 "Plume orbit"
+STAGE 258 "Plume orbit"

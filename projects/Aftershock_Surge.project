@@ -1,0 +1,883 @@
+STRATA11 10000 0
+1 0 1 0.5 1
+1 0 1 0.5 1
+1 0 0.579999983 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+4 1 0.400000006 0.5 1
+5 0 1 0.5 1
+5 1 1 0.5 1
+5 2 1 0.5 1
+1 0 0.579999983 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 3 1 0.5 1
+5 4 1 0.5 1
+5 5 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+4 1 0.550000012 0.5 1
+3 0 0.280000001 0.104999997 1
+5 6 1 0.5 1
+5 7 1 0.5 1
+5 8 1 0.5 1
+1 0 1 0.5 1
+1 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+0 0 1 0.5 1
+5 9 1 0.5 1
+5 10 1 0.5 1
+0 0 1 0.5 1
+0 "" 12 0 0 1 0 0 0 0 0 0 0 "// AFTERSHOCK SURGE
+// B1 dibuja el suelo. C, D y E generan esferas, rocas y chispas.
+// F4 a F7 componen la atmósfera, los destellos y el movimiento de cámara.
+
+// Los límites indican dónde empieza cada familia de instancias.
+// D1, D2 y D3 comparten la misma distribución de rocas.
+static const int ROCK_GROUPS = 5;
+static const uint FIRST_BASE_RUBBLE = 110;
+static const uint FIRST_FLOATING_CHIP = 240;
+static const uint FIRST_GROUND_SHARD = 470;
+static const uint FIRST_FLYING_SHARD = 730;
+
+// E1 estira la malla de cada chispa según el movimiento que calcula E2.
+static const uint FIRST_GROUND_SPARK = 230;
+static const uint FIRST_GOLD_SPARK = 850;
+static const uint FIRST_IMPACT_SPARK = 1350;
+static const uint FIRST_LOW_EMBER = 2570;
+
+// Ruido de valor. Las cuatro esquinas se interpolan con una curva suave.
+float valueNoise(float2 coord) {
+    float2 cell = floor(coord);
+    float2 blend = frac(coord);
+    blend = blend * blend * (3 - 2 * blend);
+    float index = cell.x + cell.y * 173;
+    float bottom = lerp(hash(index), hash(index + 1), blend.x);
+    float top = lerp(hash(index + 173), hash(index + 174), blend.x);
+    return lerp(bottom, top, blend.y);
+}
+
+float layeredNoise(float2 a) {
+    return 0.54 * valueNoise(a) + 0.28 * valueNoise(a * 2.15 + 24) +
+           0.13 * valueNoise(a * 4.73) + 0.05 * valueNoise(a * 11);
+}
+
+float pulse(float x) {
+    return exp(-x * x);
+}
+
+// Suelo en XZ. El canal mide el avance y la distancia lateral hasta la esfera naranja.
+float2 pathEndXZ() {
+    return float2(-5.3, -10);
+}
+
+float2 pathCoordinates(float2 p) {
+    float2 d = normalize(pathEndXZ());
+    return float2(dot(p, d), dot(p, float2(-d.y, d.x)));
+}
+
+// Altura de la esfera violeta durante la carga y al cambiar de plano.
+float coreHeight() {
+    return 0.46 + 3.09 * smoothstep(-0.1, 3.98, time) * (1 - smoothstep(4.54, 4.84, time));
+}
+
+// Colores emisivos en espacio lineal.
+float3 violet() {
+    return float3(0.36, 0.052, 1);
+}
+
+float3 pink() {
+    return float3(1, 0.095, 0.64);
+}
+
+float3 goldFX() {
+    return float3(1, 0.423, 0.064);
+}
+
+// Cinco grupos de rocas. Cada uno tiene un origen y tres tiempos en segundos.
+// D2, E2 y los filtros consultan estos mismos tiempos para sincronizar los golpes.
+float2 launchOriginXZ(int groupIndex) {
+    if (groupIndex == 0)
+        return float2(-2.61, -1);
+    if (groupIndex == 1)
+        return float2(0, -2.37);
+    if (groupIndex == 2)
+        return float2(-1.31, 1.9);
+    if (groupIndex == 3)
+        return float2(3.04, -0.85);
+    return float2(1.34, 1.84);
+}
+
+float launchTime(int groupIndex) {
+    return groupIndex == 0   ? 3.62
+           : groupIndex == 1 ? 3.78
+           : groupIndex == 2 ? 3.98
+           : groupIndex == 3 ? 4.21
+                             : 4.48;
+}
+
+float breakTime(int groupIndex) {
+    return groupIndex == 0   ? 0.41
+           : groupIndex == 1 ? 0.76
+           : groupIndex == 2 ? 1.27
+           : groupIndex == 3 ? 1.69
+                             : 2.02;
+}
+
+float impactTime(int groupIndex) {
+    return 4.835 + 0.178 * groupIndex;
+}
+
+float2 impactPointXZ(int groupIndex) {
+    return pathEndXZ() * (0.049 + 0.203 * groupIndex);
+}
+
+// Proyección centrada y corregida por aspecto. El eje Y crece hacia abajo.
+float2 projectToScreen(float3 pt) {
+    float3 v = pt - eyeTime.xyz;
+    return 0.5 * forwardLens.w * float2(dot(v, rightAspect.xyz), -dot(v, upFocus.xyz)) /
+           max(0.05, dot(v, forwardLens.xyz));
+}
+
+float2 groundToScreen(float2 pt) {
+    return projectToScreen(float3(pt.x, 0, pt.y));
+}
+
+// Impulso breve con cola exponencial. Una tasa mayor acorta la cola.
+float impulse(float dt, float rate) {
+    return smoothstep(-0.021, 0.009, dt) * exp(-max(dt, 0) * rate);
+}
+
+float cameraWobble(float t) {
+    return sin(24 * t) * 0.46 + sin(43 * t) * 0.34 + sin(71 * t) * 0.2;
+}
+
+// El gradiente se repite cada 32 columnas para cerrar la vuelta polar de B1.
+float2 noiseGradient(float2 p) {
+    p.x = frac(p.x / 32) * 32;
+    float h = frac(dot(p, float2(0.1031, 0.11369)));
+    h = frac((h + 33.33) * (h * 71.37 + 3.1));
+    return float2(cos(6.2831853 * h), sin(6.2831853 * h));
+}
+
+float perlinNoise(float2 coord) {
+    float2 cell = floor(coord);
+    float2 offset = frac(coord);
+    float2 blend = offset * offset * offset * (offset * (offset * 6 - 15) + 10);
+    float2 dx = float2(1, 0), dy = dx.yx;
+    float bottomLeft = dot(noiseGradient(cell), offset);
+    float bottomRight = dot(noiseGradient(cell + dx), offset - dx);
+    float topLeft = dot(noiseGradient(cell + dy), offset - dy);
+    float topRight = dot(noiseGradient(cell + 1), offset - 1);
+    return lerp(lerp(bottomLeft, bottomRight, blend.x), lerp(topLeft, topRight, blend.x),
+                blend.y);
+}
+
+float turbulence(float2 p) {
+    return perlinNoise(p) + 0.48 * perlinNoise(2 * p + 13.4) +
+           0.21 * perlinNoise(4 * p + 9.1);
+}
+
+// Fracción de la distancia recorrida. El polvo sale rápido y pierde velocidad.
+float brakedTravel(float age, float drag) {
+    return 1 - exp(-drag * max(0, age));
+}"
+1 "" 6 0 0 1.15999997 1.34000003 6.6500001 1 0 0 0 0 "// @params Slow pan|Radiance|Fast pan|Impact
+
+// Intersección del rayo de cámara con el plano Y = 0.
+float2 screenPos = (uv - 0.5) * float2(rightAspect.w, -1);
+float3 ray = forwardLens.xyz +
+             2 * (rightAspect.xyz * screenPos.x + upFocus.xyz * screenPos.y) / forwardLens.w;
+float horizonDistance = abs(ray.y), seconds = time;
+float3 sky = float3(0.16, 0.18, 0.52) *
+             (0.012 + exp(-horizonDistance * 12) + 2.4 * exp(-horizonDistance * 165));
+float2 groundXZ = eyeTime.xz + ray.xz * eyeTime.y / max(0.001, -ray.y);
+
+// Damero y grano de la superficie. La orientación cambia con el corte.
+float2 cell = turn(groundXZ, seconds < 4.69 ? 0.54 : 0.17) * 0.535;
+float tile = frac(dot(floor(cell), 0.5)) * 2;
+float grain = layeredNoise(groundXZ * 4);
+float3 radiance = float3(0.024, 0.022, 0.080) * (0.43 + tile * 0.92) * (0.36 + grain);
+float2 pathCoord = pathCoordinates(groundXZ);
+float radius = length(groundXZ);
+float2 radialDir = groundXZ / max(0.01, radius);
+float grainNoise = layeredNoise(groundXZ * 2.7 + 0.3);
+float ignite = 1 - smoothstep(4.64, 5.1, seconds);
+float charge = 0.37 + 0.68 * pulse((seconds - 0.51) * 4.8) +
+               0.39 * pulse((seconds - 1.03) * 6.8) + 0.56 * pulse((seconds - 1.95) * 4.3);
+
+// Dos capas radiales. k.x mueve la base lenta y k.z mueve los filamentos rápidos.
+// Una vuelta ocupa 32 celdas del ruido periódico de A1.
+float azimuth = atan2(groundXZ.y, groundXZ.x + 0.00001) * 5.092958;
+float slowRadius = radius - k.x * seconds, fastRadius = radius - k.z * seconds;
+float bias = perlinNoise(float2(azimuth, 0.5 * radius - 0.39 * seconds));
+float lobes = layeredNoise(turn(radialDir, 0.39 * seconds) * 2.6 + slowRadius * 0.5);
+float2 slowUV =
+    float2(azimuth + 0.44 * sin(3 * slowRadius) + bias * 1.72, slowRadius * 1.39 + lobes);
+float swell = turbulence(slowUV);
+
+// La base deforma los filamentos para evitar anillos concéntricos perfectos.
+float phase = fastRadius + 0.19 * swell + 0.096 * sin(azimuth * 1.178097 + 0.6 * seconds);
+float2 fastUV = float2(azimuth * 2 + 0.37 * sin(phase * 3) + 0.93 * lobes, phase * 1.42);
+float filaments = turbulence(fastUV);
+float jets = smoothstep(-0.26, 0.45, filaments);
+float tendril = pulse((filaments - 0.07) * 12) * smoothstep(-0.21, 0.43, swell);
+
+// Limitamos la emisión al disco alrededor de la esfera.
+float ring = pulse((radius - 2.25 - bias * 0.82) * 0.79);
+float edge = 1 - smoothstep(3.21, 5.19, radius - 0.7 * swell - 0.35 * filaments);
+float disc = edge * ignite * (1 - 0.59 * smoothstep(1.48, 3.98, -groundXZ.y));
+float spiral = pulse((swell + 0.28 * filaments - 0.14) * 13);
+float veins = smoothstep(0.04, 0.44, filaments) * spiral;
+float stream =
+    smoothstep(0.13, 0.47, perlinNoise(float2(azimuth * 2 + 0.24 * bias, phase * 0.69)));
+float lobe = smoothstep(0.31, 0.77, lobes);
+radiance += disc * ring * (0.21 + lobe) * float3(0.39, 0.17, 1) *
+            (0.78 * veins + 1.49 * stream * stream);
+radiance +=
+    disc * pulse((radius - 2.85 + 0.61 * swell) * 3.2) * float3(0.3, 0.051, 1) * lobe * 0.33;
+
+// Las zonas más densas reciben destellos blancos. k.y escala la intensidad.
+float pools = pow(saturate(1.59 * lobes - 0.17), 4);
+float poolLight = (0.034 + 0.87 * pools) * smoothstep(-0.48, 0.46, swell + 0.13);
+float jetLight =
+    (0.53 * jets * jets + 0.68 * tendril) * (0.21 + 0.8 * pools) * (0.18 + 0.82 * ring);
+float flash = pow(saturate(sin(phase * 4.8 + 3 * bias) * 0.5 + 0.5), 9);
+float center = pulse(radius * 0.91);
+float hot = 2.2 * center + 1.04 * poolLight + jetLight + 0.42 * flash * jets;
+float3 current = lerp(float3(0.093, 0.046, 1), float3(0.88, 0.16, 1),
+                      smoothstep(0.19, 0.97, lobes + 0.29 * swell));
+radiance += k.y * disc * charge *
+            (current * hot + float3(0.74, 0.53, 1) * tendril * pools * ring * 0.81);
+radiance += disc * violet() * (0.034 + 0.29 * jets * center);
+radiance *=
+    1 - 0.43 * smoothstep(0.86, 2.53, seconds) * ignite * pulse((radius - 3.1) * 0.88);
+
+// Tras el corte, el frente avanza por el canal hacia la esfera naranja.
+float lane = pulse(pathCoord.y * 0.87) * smoothstep(-2, 0, pathCoord.x) *
+             (1 - smoothstep(9.6, 11.3, pathCoord.x)) *
+             smoothstep(-0.16, 0.085, seconds - 4.77 - pathCoord.x * 0.078);
+float fracture = pulse((grainNoise - 0.52) * 37) + 0.19 * pow(saturate(grainNoise * 1.51), 5);
+radiance += float3(0.79, 0.12, 1) * lane * (0.17 + fracture * 5.2) *
+            (1 - smoothstep(9.5, 10.25, seconds));
+
+// Cada roca aporta un pulso al emerger, otro al despegar y una onda al impactar.
+[unroll]
+for (int groupIndex = 0; groupIndex < ROCK_GROUPS; groupIndex++) {
+    float sinceBreak = seconds - breakTime(groupIndex),
+          sinceLaunch = seconds - launchTime(groupIndex),
+          sinceImpact = seconds - impactTime(groupIndex);
+    float sourceRadius = length(groundXZ - launchOriginXZ(groupIndex));
+    radiance +=
+        violet() * impulse(sinceBreak, 6) * pulse(sourceRadius * 0.88) * (4 + jets * 8);
+    radiance += goldFX() * impulse(sinceLaunch, 12) * pulse(sourceRadius * 1.54) * 4;
+    float impactRadius = length(groundXZ - impactPointXZ(groupIndex));
+    radiance += k.w * impulse(sinceImpact, 9) *
+                (pink() * (3.4 + 8 * grainNoise) * pulse(impactRadius * 0.62) +
+                 float3(1, 0.25, 0.76) *
+                     pulse((impactRadius - 17 * sinceImpact - 0.32 + grainNoise * 0.23) * 9) *
+                     5 * (1 - smoothstep(0.115, 0.194, sinceImpact)));
+}
+
+// Reflejo de la esfera naranja y transición al horizonte.
+radiance += float3(0.49, 0.043, 0.01) * pulse(length(groundXZ - pathEndXZ()) * 1.63);
+return lerp(sky, radiance, smoothstep(0.005, 0.174, -ray.y));"
+2 "" 1 44 0 1 0 0 0 0 0 0 0 "// La misma malla sirve para ambas esferas. C2 establece su tamaño y posición.
+return sphere(uv);"
+3 "" 1 12 0 1 0 0 0 0 0 0 0 "// @flat
+
+// Partimos de una esfera. Las normales planas mantienen las caras de roca.
+float3 vertex = sphere(uv);
+float seed = id;
+
+// Los cinco bloques principales se estrechan en la cima y giran con la altura.
+if (id < ROCK_GROUPS) {
+    float latitude = vertex.y;
+    float ridge = 0.94 + 0.15 * cos(latitude * 10.4 + 0.55) +
+                  0.05 * sin(17 * latitude + 4 * vertex.x) +
+                  0.055 * cos(7 * vertex.z + 12 * vertex.x + seed);
+    vertex.xz *=
+        ridge * (1 - 0.24 * latitude) *
+        (1 - 0.18 * smoothstep(0.15, 0.55, latitude) + 0.10 * cos(latitude * 7 + seed));
+    vertex.x += 0.077 * sin(5 * latitude + seed);
+    vertex.y *= 1.82 + 0.14 * sin(seed * 2.7);
+    vertex.xz = turn(vertex.xz, 1.3 * latitude);
+    return vertex;
+}
+
+// Los fragmentos menores usan ruido por celdas para romper la silueta.
+vertex *= 0.76 + 0.4 * hash(floor(vertex.x * 3 + 0.5) + floor(vertex.y * 3 + 0.5) * 21 +
+                            floor(vertex.z * 3 + 0.5) * 471 + id * 13);
+vertex.y *= 0.61 + hash(id + 141);
+if (id < FIRST_BASE_RUBBLE)
+    vertex.y *= 1.38;
+
+// Las esquirlas clavadas en el suelo conservan su inclinación.
+if (id >= FIRST_GROUND_SHARD && id < FIRST_FLYING_SHARD) {
+    vertex.y *= 1.6;
+    vertex.xy = turn(vertex.xy, (hash(seed) - 0.5) * 1.43);
+} else
+    vertex.xy = turn(vertex.xy, seed + min(time, 8) * (0.44 + hash(seed)));
+return vertex;"
+4 "" 1 5 0 1 0 0 0 0 0 0 0 "// Usamos las mismas semillas y familias que en E2 para orientar las estelas.
+float3 vertex = sphere(uv);
+float seed = id + 9;
+float radiusSeed = hash(seed), phaseSeed = hash(seed + 145), speedSeed = hash(seed + 76);
+
+// Los iones suben en vertical. Las chispas del suelo son más cortas.
+if (id < FIRST_GROUND_SPARK)
+    vertex.y *= 1 + pow(speedSeed, 2) * 16;
+else if (id < FIRST_GOLD_SPARK)
+    vertex.y *= 1 + radiusSeed * 1.4;
+else if (id < FIRST_IMPACT_SPARK)
+    vertex.y *= 1 + hash(id + 15) * 7;
+else {
+    // Tras el impacto, la estela gira con la velocidad proyectada en XY.
+    // La gravedad de referencia para esta orientación es 45, como en E2.
+    float age = max(0, time - impactTime(id % ROCK_GROUPS) - 0.065 * radiusSeed);
+    float velocityX = sin(seed * 2.4) * (2.2 + 11 * phaseSeed);
+    float velocityY =
+        (id < FIRST_LOW_EMBER ? 5.8 + speedSeed * 15 : 2.6 + speedSeed * 7.9) - age * 45;
+    vertex.y *= 1.24 + 0.092 * length(float2(velocityX, velocityY));
+    vertex.xy = turn(vertex.xy, -atan2(velocityX, velocityY + 0.0001));
+}
+return vertex;"
+7 "" 36 0 0 0 0 0 0 0 0 0 0 ""
+10 "" 2 2 0 1 0 0 0 0 0 0 0 "// El ID 0 asciende con la carga. El ID 1 queda fijo al final del recorrido.
+item.pos = id == 0 ? float3(0, coreHeight(), 0) : float3(-5.3, 0.54, -10);
+item.size = id == 0 ? 0.45 : 0.51;
+item.color = id == 0 ? violet() : float3(1, 0.097, 0.012);"
+11 "" 2 1280 0 23 1.24000001 0.910000026 18.75 0 0 0 0 "// @params Ejection|Drift|Scatter|Gravity
+
+// D1 usa los mismos grupos para elegir la forma. D3 lee las semillas en item.color.
+float seed = id + 1;
+float radiusSeed = hash(seed);
+float spinSeed = hash(seed + 233);
+float liftSeed = hash(seed + 71);
+float sizeSeed = hash(seed + 9);
+
+float2 direction = float2(sin(seed * 2.4), cos(seed * 2.4));
+float2 positionXZ = direction * (1 + 3.6 * radiusSeed);
+float size = 0.09 + 0.39 * spinSeed * spinSeed;
+float height = 0, seconds = time;
+
+int groupIndex = id % ROCK_GROUPS;
+float sinceBreak = seconds - breakTime(groupIndex),
+      sinceLaunch = seconds - launchTime(groupIndex);
+float angle = seed + min(seconds, 7) * spinSeed;
+
+// Cada bloque atrae su corona de fragmentos antes de salir disparado.
+if (id < FIRST_BASE_RUBBLE) {
+    float mainRock = id < ROCK_GROUPS ? 1 : 0;
+    float heightOffset = lerp((radiusSeed - 0.5) * 2.22, 0, mainRock);
+    float emergence = smoothstep(0.02, 1.03, sinceBreak) * smoothstep(1.2, 2.5, seconds);
+    float attraction = smoothstep(0.25, 2.45, seconds);
+    float2 cluster = direction * (0.31 + 0.28 * liftSeed) * (1 - 0.24 * abs(heightOffset));
+    positionXZ =
+        launchOriginXZ(groupIndex) + (1 - mainRock) * cluster * (1 + 1.1 * (1 - attraction));
+
+    // El impulso comienza después de una breve bajada. El desplazamiento es cuadrático.
+    float launch = max(0, sinceLaunch);
+    float launchHeight = k.x * launch * (1.04 + launch * 8.6);
+    float hoverHeight = 0.28 + 2.26 * smoothstep(2.12, 4.26, seconds) +
+                        0.068 * sin(seconds * 4.8 + groupIndex);
+    height =
+        hoverHeight + launchHeight + heightOffset - 0.11 * pulse((sinceLaunch + 0.05) * 11);
+    size = lerp(0.13 + 0.24 * sizeSeed, 0.81, mainRock);
+    height = lerp(-1.85 + heightOffset * 0.24, height, emergence);
+    size *= smoothstep(0.1, 0.4, emergence) * (1 - smoothstep(0.19, 0.28, sinceLaunch));
+    angle = seed + 0.23 * seconds + launch * 3.2;
+} else if (id < FIRST_FLOATING_CHIP) {
+    // Cascotes en la base. Primero se agitan al romperse el suelo y luego al despegar el bloque.
+    float age = sinceBreak - 0.32 * liftSeed;
+    float up = smoothstep(-0.06, 0.105, age);
+    positionXZ = launchOriginXZ(groupIndex) +
+                 direction * (0.44 + 1.27 * radiusSeed + impulse(age, 3) * 0.52);
+    size *= 1.24 * up * (1 - smoothstep(4.79, 5.2, seconds));
+    height =
+        size * 0.31 + 0.53 * sizeSeed * impulse(age, 3.7) + 0.39 * impulse(sinceLaunch, 7);
+    angle = seed + spinSeed * min(age, 1);
+} else if (id < FIRST_GROUND_SHARD) {
+    // Fragmentos suspendidos. El seno oculta el salto al reiniciar cada órbita.
+    float age = seconds - 0.33 * liftSeed + 0.16;
+    float progress = frac(spinSeed + max(0, age) * (0.21 + 0.45 * liftSeed) * k.y);
+    size = (0.011 + 0.087 * sizeSeed * sizeSeed) * smoothstep(0, 0.64, age) *
+           (1 - smoothstep(4.75, 5, seconds)) * sin(PI * progress);
+    positionXZ = turn(direction, age * (0.34 + 0.42 * radiusSeed)) *
+                 (0.64 + 3.52 * radiusSeed) * (1 + 0.12 * sin(5 * progress));
+    height = 0.22 + progress * 7.7;
+} else {
+    // Segundo plano. Cada impacto deja esquirlas fijas y lanza otras al aire.
+    float age = seconds - impactTime(groupIndex);
+    positionXZ = impactPointXZ(groupIndex) + direction * (0.21 + 1.09 * liftSeed);
+    if (id < FIRST_FLYING_SHARD) {
+        size *= 0.87 * smoothstep(-0.028, 0.051, age) *
+                (1 - smoothstep(9.08 + radiusSeed * 0.44, 9.98, seconds));
+        height = size * (0.28 + sizeSeed) + 0.64 * impulse(age, 6.2) * liftSeed;
+        angle = seed + min(age, 0.31) * spinSeed;
+    } else {
+        size = (0.013 + 0.392 * pow(sizeSeed, 5)) * smoothstep(-0.014, 0.042, age);
+
+        // Calculamos el vuelo y un único rebote. k.w controla la gravedad.
+        float verticalSpeed = 4.1 + 14.2 * pow(liftSeed, 1.42);
+        float flightTime = 2 * verticalSpeed / k.w;
+        float life = saturate(age / flightTime);
+        float speed = (3.1 + 8.8 * spinSeed) * k.z;
+        float sinceLanding = max(0, age - flightTime);
+        float reboundSpeed = verticalSpeed * 0.225;
+        float distanceXZ =
+            speed * (life * flightTime + 0.29 * min(sinceLanding, reboundSpeed * 2 / k.w));
+        positionXZ += float2(direction.x * 1.21, direction.y) * distanceXZ;
+        float firstArc = verticalSpeed * age - 0.5 * k.w * age * age;
+        float reboundArc =
+            reboundSpeed * sinceLanding - 0.5 * k.w * sinceLanding * sinceLanding;
+        height = 0.09 + max(0, max(firstArc, reboundArc));
+        size *= 1 - smoothstep(flightTime + 0.13, flightTime + 0.55, age);
+        angle = seed + age * 5 * spinSeed;
+    }
+}
+
+// El plano horizontal es XZ. La altura se escribe en Y.
+item.pos = float3(positionXZ.x, height, positionXZ.y);
+item.angle = angle;
+item.size = max(0.00001, size);
+item.color = float3(radiusSeed, spinSeed, liftSeed);"
+12 "" 2 3900 0 45 1 1 1 0 0 0 0 "// @params Gravity|Embers|Lift|Burst
+
+// Controles del inspector, en el mismo orden que en la cabecera.
+float gravity = k.x;
+float emberLight = k.y;
+float riseRate = k.z;
+float burstLight = k.w;
+
+// Una instancia por chispa. E1 comparte las semillas para orientar la malla.
+// El tiempo absoluto permite saltar a cualquier fotograma sin simular los anteriores.
+float seed = id + 9;
+float radiusSeed = hash(seed);
+float phaseSeed = hash(seed + 145);
+float speedSeed = hash(seed + 76);
+float brightnessSeed = hash(seed + 612);
+
+float2 direction = float2(sin(seed * 2.4), cos(seed * 2.4));
+int groupIndex = id % ROCK_GROUPS;
+float seconds = time;
+
+float2 positionXZ = 0;
+float height = 0;
+float size = 0;
+
+// Iones verticales. Cada vuelta se desvanece en los extremos para ocultar el reinicio.
+if (id < FIRST_GROUND_SPARK) {
+    float progress =
+        frac(phaseSeed + seconds * (0.21 + 1.36 * speedSeed * speedSeed) * riseRate);
+    positionXZ = turn(direction, progress * 0.34) * (0.1 + 2.86 * radiusSeed);
+    height = 9 * progress;
+    size = (0.003 + 0.016 * pow(speedSeed, 4)) * sin(progress * PI) *
+           (1 - smoothstep(3.55, 4.6, seconds));
+    item.color = lerp(pink(), float3(1, 0.21, 0.057), step(0.74, phaseSeed)) *
+                 (1 + 21 * speedSeed * speedSeed);
+} else if (id < FIRST_GOLD_SPARK) {
+    // Chispas rasantes. La expansión se frena y algunas partículas suben en espiral.
+    float progress = frac(phaseSeed + seconds * (0.85 + 1.49 * brightnessSeed));
+    float radius = 0.24 + (0.3 + 3.75 * radiusSeed) * brakedTravel(progress, 4.4);
+    positionXZ = turn(direction, 0.18 * progress) * radius;
+    height =
+        0.04 + (speedSeed > 0.66 ? progress * progress * (2 + 3.89 * radiusSeed)
+                                 : 4 * progress * (1 - progress) * (0.19 + speedSeed * 1.51));
+    float flicker = pulse((progress - 0.22 - 0.51 * brightnessSeed) * 10);
+    size = (0.004 + 0.019 * brightnessSeed * brightnessSeed) * sin(PI * progress) *
+           (0.29 + flicker) * (1 - smoothstep(3.87, 4.77, seconds));
+    item.color = lerp(float3(1, 0.2, 0.043), float3(1, 0.14, 0.67), step(0.58, radiusSeed)) *
+                 (3 + 18 * flicker) * emberLight;
+} else if (id < FIRST_IMPACT_SPARK) {
+    // Chorro dorado. Cada roca dispara su grupo con un pequeño retraso aleatorio.
+    float age = seconds - launchTime(groupIndex) - 0.112 * radiusSeed;
+    positionXZ =
+        launchOriginXZ(groupIndex) + direction * (0.071 + 0.39 * phaseSeed + age * 2.1);
+    height = age * (3 + speedSeed * 22) + 1 - age * age * 19;
+    size = (0.004 + 0.012 * phaseSeed) * smoothstep(-0.02, 0.02, age) *
+           (1 - smoothstep(0.15, 0.55, age));
+    item.color = goldFX() * (5 + 19 * speedSeed);
+} else {
+    // Impacto. Las chispas altas se apagan en vuelo y las brasas bajas rebotan.
+    float age = seconds - impactTime(groupIndex) - 0.065 * radiusSeed;
+    float highArc = id < FIRST_LOW_EMBER ? 1 : 0;
+    float launchSpeed = lerp(2.6 + speedSeed * 7.9, 5.8 + speedSeed * 15, highArc);
+    float lateralSpeed = (2.2 + 11 * phaseSeed);
+
+    // Ida y vuelta al suelo con gravedad constante. El rebote retiene el 18 % del impulso vertical.
+    float flightTime = 2 * launchSpeed / gravity;
+    float progress = saturate(age / flightTime);
+    float sinceLanding = max(0, age - flightTime);
+    float distanceXZ =
+        lateralSpeed * (min(flightTime, max(0, age)) + 0.36 * min(sinceLanding, 0.13));
+    positionXZ = impactPointXZ(groupIndex) + direction * (0.12 + distanceXZ);
+
+    float firstArc = age * (launchSpeed - 0.5 * gravity * age);
+    float rebound = sinceLanding * (0.18 * launchSpeed - 0.5 * gravity * sinceLanding);
+    height = 0.035 + max(0, max(firstArc, rebound));
+
+    // El brillo residual solo se aplica a las brasas bajas.
+    float flightGlow = 1 - smoothstep(0.38, 1, progress);
+    float emberGlow = (1 - smoothstep(0.04, 0.165, sinceLanding)) * 0.27;
+    float visibility = lerp(max(flightGlow, emberGlow), flightGlow, highArc);
+    size = lerp(0.008 + 0.019 * brightnessSeed, 0.012 + 0.051 * pow(brightnessSeed, 2),
+                highArc) *
+           smoothstep(-0.013, 0.018, age) * visibility;
+    item.color = lerp(lerp(goldFX(), pink(), step(0.54, brightnessSeed)),
+                      float3(1, 0.077, 0.69), highArc) *
+                 (5 + 18 * brightnessSeed + 4 * highArc) * burstLight;
+}
+
+// Las partículas bajo el suelo se ocultan sin cambiar sus ID.
+item.pos = float3(positionXZ.x, height, positionXZ.y);
+item.size = height < 0 ? 0.00001 : max(0.00001, size);"
+15 "" 34 0 0 0 1 0 0 0 0 0 0 ""
+18 "" 4 0 0 1 0 0 0 0 0 0 0 "// El término exponencial concentra la luz en la silueta de la esfera.
+float facing = saturate(dot(n, v));
+return color *
+       (0.009 + 0.036 * valueNoise(uv * 16) + 0.09 * (1 - facing) + 18 * exp(-facing * 9));"
+19 "" 4 0 0 1.14999998 3.4000001 1 1 0 0 0 0 "// @params Fissures|Heat|Sky|Gloss
+
+// Recortamos la geometría enterrada antes de iluminarla.
+clip(p.y + 0.025);
+float3 reflection = reflect(-v, n);
+float3 base = float3(0.009, 0.004, 0.024) * (0.32 + color.x);
+float rim = pow(1 - saturate(dot(n, v)), 4);
+float seconds = time;
+float3 lit = float3(0.12, 0.17, 0.48) * pow(saturate(reflection.y), 7) * k.z +
+             violet() * (0.069 * rim + 0.17 * saturate(-n.y));
+float3 rockColor = base + lit * (0.14 + 0.51 * color.z);
+float shock = impulse(seconds - impactTime(id % ROCK_GROUPS), 8);
+
+// La distancia al centro de cada banda crea las grietas. El oro sigue al lanzamiento.
+if (id < FIRST_BASE_RUBBLE) {
+    float2 veinUV = float2(uv.x * 6, uv.y * 8);
+    float noiseValue = layeredNoise(veinUV + valueNoise(veinUV * 1.8) * 0.72);
+    float veinPhase = uv.y * 3.86 + 1.06 * noiseValue + 0.11 * sin(uv.x * 12.566 + id) +
+                      0.28 * sin(uv.x * 6.283 + id * 4);
+    float crack = abs(frac(veinPhase) - 0.5);
+    float glow = pulse(crack * 124) + 0.13 * pulse(crack * 27);
+    float power = smoothstep(1.99, 2.93, seconds) *
+                  smoothstep(0.395, 0.725, noiseValue + 0.114 * sin(seconds * 5 + id));
+    float3 veins = float3(1, 0.058, 0.71) * k.x * power * (glow * 6.7 + 0.068 * rim);
+    float launch = impulse(seconds - launchTime(id % ROCK_GROUPS), 17);
+    rockColor = rockColor * 0.47 + veins + goldFX() * launch * (0.22 + rim * 3) +
+                float3(0.24, 0.06, 0.33) * k.w *
+                    pow(saturate(dot(reflection, normalize(float3(0.45, 0.86, -0.3)))), 24);
+}
+
+// El calor ilumina la base de las esquirlas fijas. Los fragmentos en vuelo reflejan el cielo.
+if (id >= FIRST_GROUND_SHARD) {
+    float melt = pow(saturate(-n.y + 0.28), 3) * (0.5 + color.y);
+    if (id < FIRST_FLYING_SHARD)
+        rockColor +=
+            float3(0.86, 0.14, 1) * melt * k.y * (0.72 + 0.28 * sin(7 * seconds + id));
+    if (id >= FIRST_FLYING_SHARD)
+        rockColor += float3(0.076, 0.11, 0.257) *
+                     pow(saturate(reflection.y * 0.89 + reflection.x * 0.44), 5);
+    rockColor += shock * pink() * (0.24 + rim * 2 + 2 * saturate(-n.y));
+}
+return rockColor;"
+20 "" 4 0 0 1 0 0 0 0 0 0 0 "// E2 entrega la emisión final. Las chispas no reciben sombreado adicional.
+return color;"
+23 "" 28 1 0 0.0350000001 2 1 1 0 0 0 0 ""
+26 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+27 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+28 "" 5 0 0 1 0 0 0 0 0 0 0 ""
+29 "" 8 0 0 0.280000001 1.57000005 1.38999999 1.17999995 0 0 0 0 "// @params Drift|Surge|Dissolve|Glow
+
+// Coordenadas relativas a la base de la columna. Fuera de ella se conserva la imagen.
+float seconds = time;
+[branch]
+if (seconds > 4.99)
+    return color;
+float2 aspectScale = float2(rightAspect.w, 1);
+float2 screenPos = (uv - 0.5) * aspectScale;
+float2 localPos = (screenPos - groundToScreen(0)) * lerp(1, 1.88, step(4.69, seconds));
+float height = -localPos.y;
+float field = (1 - smoothstep(4.52, 4.99, seconds)) * smoothstep(-0.044, 0.021, height) *
+              (1 - smoothstep(0.22, 0.476, abs(localPos.x)));
+[branch]
+if (field < 0.001)
+    return color;
+
+// Protegemos el contorno del núcleo antes de desplazar la imagen.
+float2 core = projectToScreen(float3(0, coreHeight(), 0));
+float coreMask = smoothstep(0.036, 0.073, length(screenPos - core));
+
+// k.x arrastra la masa de humo. k.y desplaza los filamentos a mayor velocidad.
+float slowY = localPos.y + k.x * seconds;
+float fastY = localPos.y + k.y * seconds;
+float broad = turbulence(float2(localPos.x * 7.6 + 0.47 * sin(8 * slowY), slowY * 3.4));
+float2 warp = float2(0.11 * broad, 0.08 * sin(13 * localPos.x + seconds * 3.3));
+float wisps = turbulence(float2((localPos.x + warp.x * 0.34) * 29.1, (fastY + warp.y) * 4.7));
+float residue = perlinNoise(float2(localPos.x * 99 + 1.81 * broad, fastY * 10.4));
+
+// La altura resta densidad. k.z controla la velocidad de disolución vertical.
+float dissolve = 0.46 + 0.64 * broad + 0.36 * wisps + 0.16 * residue - height * k.z;
+float density = smoothstep(0.04, 0.44, dissolve) * field;
+float edge = pulse((dissolve - 0.18) * 14) * field;
+float strings = smoothstep(0.12, 0.57, wisps + 0.37 * residue);
+float base = exp(-max(0, height) * 4.8);
+float intensity =
+    0.46 + 0.68 * pulse((seconds - 0.53) * 5) + 0.46 * pulse((seconds - 1.96) * 4.8);
+float falloff = saturate(1.13 - abs(localPos.x) * 2.22) * coreMask;
+
+// Muestreamos la escena deformada una sola vez y añadimos luz al borde del ruido.
+float2 offset = float2(0.016 * broad + 0.005 * wisps, 0.014 * wisps + 0.009 * residue) *
+                density * coreMask;
+float3 refracted = inputFrame.SampleLevel(linearClamp, uv + offset / aspectScale, 0).rgb;
+float3 smoke =
+    lerp(float3(0.097, 0.024, 0.52), float3(0.62, 0.061, 1), smoothstep(-0.18, 0.32, broad));
+float3 rim = float3(0.59, 0.16, 1) * edge * (0.021 + 0.54 * strings) * (0.28 + base);
+float3 volume = smoke * density * (0.052 + strings * 0.66 + 0.48 * base);
+return refracted * (1 - 0.21 * density * coreMask) +
+       k.w * intensity * falloff * (volume + rim);"
+31 "" 35 0 0 1.5 0.5 0.5 0.449999988 0.129999995 0 0 0 ""
+37 "" 8 0 0 1 1.14999998 1 1 0 0 0 0 "// @params Warp|Dust|Curtain|Core
+
+// El cambio de escala compensa el corte a la cámara abierta.
+float2 aspectScale = float2(rightAspect.w, 1);
+float2 screenPos = (uv - 0.5) * aspectScale;
+float seconds = time;
+float wideShot = step(4.69, seconds);
+float2 localPos = (screenPos - groundToScreen(0)) * lerp(1, 1.88, wideShot);
+float active = 1 - smoothstep(4.64, 4.99, seconds);
+float2 axis = float2(localPos.x, localPos.y * 3.1);
+float radius = length(axis);
+float flowNoise = layeredNoise(localPos * float2(12, 5) + float2(0, seconds * 3));
+float columnX =
+    localPos.x + 0.019 * (flowNoise - 0.5) + 0.011 * sin(localPos.y * 14 + seconds * 5);
+float tide = valueNoise(float2(columnX * 110, seconds * 2));
+float stripe = pow(tide, 6);
+float pillar = pulse(columnX * 3.6) * (1 - smoothstep(-0.09, 0.04, localPos.y)) * active;
+float charge =
+    0.43 + 0.54 * pulse((seconds - 0.52) * 3.9) + 0.38 * pulse((seconds - 2.05) * 3.6);
+
+// Mantenemos estable la esfera y desplazamos el fondo a su alrededor.
+float2 orb = projectToScreen(float3(0, coreHeight(), 0));
+float keep = smoothstep(0.041, 0.096, length(screenPos - orb));
+float2 bend = float2((flowNoise - 0.5) * 0.032, (tide - 0.5) * 0.009) * pillar * keep;
+float2 radialDir = axis / max(0.01, radius);
+float2 wind = radialDir * 3.81 + axis * 4.4 - radialDir * (seconds * 1.3) + 0.89 * flowNoise;
+float haze = layeredNoise(wind);
+float billow = layeredNoise(wind * 2.1 + haze * 3.1 + float2(0.33 * seconds, -seconds));
+float cloud = smoothstep(0.32, 0.77, haze * 0.61 + 0.39 * billow);
+
+// Cinco bocanadas por lado. El frente avanza rápido y luego se frena.
+// La rotación y la pérdida de densidad continúan mientras se disipa el polvo.
+float2 mirroredPos = float2(abs(localPos.x), localPos.y);
+float puff = 0;
+[unroll]
+for (int puffIndex = 0; puffIndex < 5; puffIndex++) {
+    float seed = hash(puffIndex + step(0, localPos.x) * 31 + 13);
+    float start = 0.26 * puffIndex + 0.057 * seed - 0.029;
+    float age = frac((seconds - start) * 0.76);
+    float reach = brakedTravel(age, 6.8 + seed * 3.7);
+    float2 center = float2(0.131 + (0.33 + 0.157 * seed) * reach,
+                           -0.014 - 0.083 * age + 0.055 * sin(4 * puffIndex + seed * 4));
+    float2 puffOffset = (mirroredPos - center) / (0.058 + 0.087 * reach + 0.052 * age);
+    puffOffset.y *= 1.53;
+    float2 roll = turn(puffOffset, age * (1.9 + seed) + puffIndex);
+    float puffNoise = layeredNoise(roll * 1.52 + float2(12 * puffIndex + seed, age * 1.83) +
+                                   0.39 * flowNoise);
+    float alpha = smoothstep(start, start + 0.022, seconds) * smoothstep(0, 0.044, age) *
+                  (1 - smoothstep(0.19, 0.98, age));
+    puff += pulse(length(puffOffset) * 0.88) * alpha *
+            smoothstep(0.24, 0.76, puffNoise + 0.22 * (flowNoise - 0.5));
+}
+
+// Combinamos el polvo con la cortina vertical antes de refractar la imagen.
+float dust = (0.32 * pulse((radius - 0.42) * 5.1) * cloud + 1.18 * puff) * active * k.y;
+bend += radialDir * dust * 0.005;
+float3 fog = float3(0.091, 0.044, 0.052) * dust;
+fog += violet() * pillar * k.z * (0.014 + stripe * 0.16 + 0.06 * flowNoise) * charge;
+float flares = pow(saturate(valueNoise(float2(localPos.x * 45 + 2 * flowNoise,
+                                              localPos.y * 2 + seconds * 3))),
+                   5);
+fog += float3(0.51, 0.058, 1) * flares * pillar * pulse(localPos.y * 4) * 0.68;
+fog += k.w * float3(0.44, 0.07, 1) *
+       pulse(length(localPos * float2(4.8, 5.9) + float2(0, 0.73))) * active * charge * 0.56;
+
+// El mismo pulso nace en la base del bloque o en su punto de impacto según el plano.
+float plume = 0;
+[unroll]
+for (int groupIndex = 0; groupIndex < ROCK_GROUPS; groupIndex++) {
+    float sinceBreak = seconds - breakTime(groupIndex),
+          sinceImpact = seconds - impactTime(groupIndex);
+    float2 delta = screenPos - groundToScreen(wideShot > 0.5 ? impactPointXZ(groupIndex)
+                                                             : launchOriginXZ(groupIndex));
+    float age = wideShot > 0.5 ? sinceImpact : sinceBreak;
+    float push = impulse(age, 4.9);
+    float waveRadius = length(delta * float2(1, 2.4));
+    bend +=
+        delta / max(0.01, waveRadius) * push * 0.022 * pulse((waveRadius - age * 1.19) * 28);
+    plume += push * pulse(length((delta + float2(0, 0.063)) * float2(6, 9))) * (0.4 + billow);
+}
+
+// Hélice central y líneas finas de refracción que se pierden con la altura.
+float helix =
+    localPos.x + 0.13 * sin(6.6 * localPos.y + seconds * 6.1) + 0.054 * (flowNoise - 0.5);
+float stream =
+    (1 - smoothstep(0.28, 0.78, -localPos.y)) * pulse(helix * 29) *
+    smoothstep(0.32, 0.81, layeredNoise(float2(helix * 14, localPos.y * 5 + seconds * 4))) *
+    pillar;
+fog += float3(0.29, 0.048, 0.73) * stream;
+float glass = pulse((tide - 0.69) * 48) * pillar * (1 - smoothstep(0.06, 0.68, -localPos.y));
+fog += violet() * (0.072 + 0.21 * flowNoise) * glass;
+bend += float2(0.003, 0.011) * glass * keep;
+float shard = valueNoise(float2(localPos.x * 52 + 1.56 * flowNoise, seconds * 0.91));
+float rays = smoothstep(0.48, 0.83, shard) * pulse(localPos.y * 6.7) * pillar;
+fog += float3(0.28, 0.034, 0.98) * rays * 0.83;
+fog +=
+    float3(0.23, 0.051, 0.48) * pulse(radius * 2.08) * active * (0.23 + charge * flowNoise);
+
+// Aplicamos la distorsión acumulada y calculamos el calor que queda en la trayectoria.
+float3 sceneColor = inputFrame.SampleLevel(linearClamp, uv + k.x * bend / aspectScale, 0).rgb;
+float2 lane = screenPos - groundToScreen(0);
+float2 travelVec = groundToScreen(pathEndXZ()) - groundToScreen(0);
+float pathProgress = saturate(dot(lane, travelVec) / dot(travelVec, travelVec));
+float2 pathOffset = lane - travelVec * pathProgress;
+float residual = pulse(pathOffset.x * 10) * pulse((pathOffset.y + 0.048) * 11) *
+                 smoothstep(4.79 + pathProgress * 0.87, 5.1 + pathProgress * 0.87, seconds) *
+                 (1 - smoothstep(6, 7.8, seconds));
+float heat = pow(saturate(valueNoise(float2(screenPos.x * 98 + flowNoise * 2.7,
+                                            screenPos.y * 9 + seconds * 5))),
+                 3);
+fog += violet() * residual * (flowNoise * 0.64 + 0.46 * heat);
+fog += float3(0.136, 0.076, 0.24) *
+       pulse(length((pathOffset + float2(0, 0.059)) * float2(3.1, 5.5))) * cloud *
+       smoothstep(5.14, 5.88, seconds) * (1 - smoothstep(6.39, 7.86, seconds));
+fog += lerp(float3(0.45, 0.1, 1), float3(1, 0.055, 0.59), wideShot) * plume * 0.42;
+
+// El halo sigue los impactos. Atenuamos la luz sobre la esfera naranja.
+float burstAge = max(0, seconds - 4.8);
+float2 rise = screenPos - lerp(groundToScreen(impactPointXZ(0)),
+                               groundToScreen(impactPointXZ(4)), saturate(burstAge * 1.27));
+float halo = pulse(length((rise + float2(0, 0.177)) * float2(4, 4.6))) *
+             smoothstep(4.79, 4.97, seconds) * (1 - smoothstep(5.58, 5.99, seconds));
+fog += float3(1, 0.057, 0.69) * halo * (0.33 + 0.52 * billow);
+float2 warm = projectToScreen(float3(-5.3, 0.54, -10));
+fog *= lerp(1, 0.12 + 0.88 * smoothstep(0.049, 0.139, length(screenPos - warm)), wideShot);
+return sceneColor * (1 - saturate(0.31 * dust + 0.24 * glass)) + fog;"
+39 "" 33 0 0 0.109999999 0.180000007 0 0.5 0 0 0 0 ""
+45 "" 8 0 0 2.67000008 2.01999998 2.03999996 2.68000007 0 0 0 0 "// @params Gold|Trails|Flash|Blades
+
+// Un destello por grupo. A1 fija los instantes de despegue y contacto.
+float2 screenPos = (uv - 0.5) * float2(rightAspect.w, 1);
+float3 radiance = color;
+float seconds = time;
+[unroll]
+for (int groupIndex = 0; groupIndex < ROCK_GROUPS; groupIndex++) {
+    // Haz dorado con un núcleo estrecho y dos halos de distinto radio.
+    float sinceLaunch = seconds - launchTime(groupIndex);
+    float2 delta = screenPos - groundToScreen(launchOriginXZ(groupIndex));
+    float height = -delta.y;
+    float flame =
+        impulse(sinceLaunch, 6.6) * smoothstep(-0.017, 0.087, height) *
+        (1 - smoothstep(2.9 * sinceLaunch + 0.054, 2.9 * sinceLaunch + 0.34, height));
+    float beamX = delta.x + 0.0022 * sin(height * 18 + groupIndex + 12 * seconds);
+    float flutter =
+        valueNoise(float2(groupIndex * 21 + height * 7 - seconds * 18, seconds * 6));
+    float condense = pulse((sinceLaunch - 0.048) * 17.2);
+    float beam = pulse(beamX * 359) * 9 + pulse(beamX * 103) * 1.7 + pulse(beamX * 23) * 0.24;
+    float flare = pulse(length(float2(beamX * 14, (height - 0.18) * 6))) * condense;
+    radiance += goldFX() * k.x * (flame * beam * (0.1 + 1.69 * flutter) + flare * 1.66);
+
+    // La estela violeta se curva y permanece un instante después del despegue.
+    float streak = impulse(sinceLaunch - 0.068, 4) * smoothstep(0.078, 0.58, height);
+    float tail =
+        beamX - 0.012 * sin(height * 12 + seconds * 7) -
+        (0.19 + 0.44 * saturate(sinceLaunch)) * height * height * sin(groupIndex * 4 + 1);
+    float ribbon = tail + 0.03 * (flutter - 0.5);
+    radiance += k.y * streak * violet() *
+                (pulse(tail * 21) * (0.27 + 0.6 * flutter) + pulse(ribbon * 77) * 0.51);
+    radiance *= 1 - 0.56 * streak * pulse((tail + 0.031) * 34);
+
+    // En el segundo plano, el corte luminoso y el fogonazo coinciden con el contacto.
+    float sinceImpact = seconds - impactTime(groupIndex);
+    float2 impact = screenPos - groundToScreen(impactPointXZ(groupIndex));
+    float impactHeight = -impact.y;
+    float slash = impact.x + impactHeight * 0.42;
+    float slam = pulse(sinceImpact * 48);
+    float dart = smoothstep(-0.018, 0.027, impactHeight) * pulse(slash * 47) *
+                 pulse((impactHeight - 0.064) * 12) * slam;
+    radiance += k.w * (goldFX() + pink() * 0.48) * dart * 12;
+    float burst = impulse(sinceImpact, 13) * pulse(length(impact * float2(8, 7)));
+    radiance += k.z * (pink() + 0.09) * burst * 1.34 *
+                smoothstep(0.039, 0.129,
+                           length(screenPos - projectToScreen(float3(-5.3, 0.54, -10))));
+}
+return radiance;"
+47 "" 29 0 0 0.379999995 1.20000005 0.550000012 0.709999979 0 0 0 0 ""
+53 "" 8 0 0 1 1 1 0.769999981 0 0 0 0 "// @params Shake|Smear|Zoom|Edge
+
+// Sumamos los impulsos y ponderamos el centro del desenfoque por su intensidad.
+float seconds = time;
+float2 aspectScale = float2(rightAspect.w, 1);
+float2 screenPos = (uv - 0.5) * aspectScale;
+float weight = 0;
+float2 focus = 0;
+[unroll]
+for (int groupIndex = 0; groupIndex < ROCK_GROUPS; groupIndex++) {
+    float breakPulse = impulse(seconds - breakTime(groupIndex), 22) * 0.29;
+    float launchPulse = impulse(seconds - launchTime(groupIndex), 22) * 0.28;
+    float impactPulse = impulse(seconds - impactTime(groupIndex), 28);
+    weight += breakPulse + launchPulse + impactPulse;
+    focus += (breakPulse + launchPulse) * groundToScreen(launchOriginXZ(groupIndex)) +
+             impactPulse * groundToScreen(impactPointXZ(groupIndex));
+}
+focus /= max(weight, 0.001);
+
+// La cámara tiembla y se acerca al foco. El desplazamiento cae al terminar el pulso.
+float2 shake =
+    float2(cameraWobble(1.67 * seconds), cameraWobble(seconds * 2.32 + 0.31)) * weight;
+float2 smear = float2(0.027, -0.036) * weight * sin(31 * seconds) + 0.038 * shake;
+float2 center =
+    uv + (0.023 * k.x * shake - (screenPos - focus) * weight * 0.023 * k.z) / aspectScale;
+float2 spread = (k.y * smear + (screenPos - focus) * weight * 0.073 * k.z) / aspectScale;
+
+// Once muestras simétricas forman la estela. k.w oscurece los bordes.
+float3 accumulated = 0;
+[unroll]
+for (int tap = -5; tap <= 5; tap++) {
+    accumulated += inputFrame.SampleLevel(linearClamp, center + spread * (tap * 0.1), 0).rgb;
+}
+return accumulated / 11 * saturate(1 - k.w * dot(screenPos, screenPos));"
+55 "" 30 0 0 0.0599999987 0.0399999991 0.159999996 0.129999995 0 0 0 0 ""
+63 "" 31 0 0 0 1 0.180000007 1 0 0 0 0 ""
+71 "" 32 0 0 1 0 0.239999995 0.00200000009 0 0 0 0 ""
+79 "" 37 0 0 0 0 0 0 0 0 0 0 ""
+256 "" 9 0 0 0 10 0 0.769999981 1.94000006 0 3.04999995 0 0 ""
+257 "" 9 4700 0 0 13 0.0670000017 -0.310000002 1.96000004 -2.86999989 3.3499999 -6.02899981 0 ""
+-1
+0.0350000001 2 1 1 0.379999995 1.20000005 0.550000012 0.709999979 0.0599999987 0.0399999991 0.159999996 0.129999995 0 1 0.180000007 1 1 0 0.239999995 0.00200000009 0.109999999 0.180000007 0 0.5 0 1 0 0 
+0
+POSTSTACK
+FRINGE 1.5 0.5 0.5 0.449999988
+STAGE 0 "Choreography and fields"
+STAGE 1 "Polar flow and impact waves"
+STAGE 2 "Plasma shells"
+STAGE 3 "Levitation monoliths"
+STAGE 4 "Velocity streaks"
+STAGE 10 "Opposed poles"
+STAGE 11 "Launch sequence and shrapnel"
+STAGE 12 "Ions and ballistic showers"
+STAGE 18 "Fresnel corona"
+STAGE 19 "Vitreous crust and molten seams"
+STAGE 20 "Incandescence"
+STAGE 26 "Orbs"
+STAGE 27 "Rock field"
+STAGE 28 "Spark pass"
+STAGE 29 "Updraft and height dissolve"
+STAGE 37 "Refraction and dust"
+STAGE 45 "Launch trails and reentry"
+STAGE 53 "Impact shutter"

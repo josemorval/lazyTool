@@ -1,0 +1,222 @@
+STRATA11 12000 0
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 0 1 .5 1
+0 "" 11 48 0 0.86 1.3 1 0.85 0 0 0 0 "// @params Pull|Bounce|Split|Current
+// @help Two attraction centers separate after five seconds. Color encodes recent contact.
+float pbdRand(float2 q) {
+    float3 a = frac(q.xyx * float3(.1031, .103, .0973));
+    a += dot(a, a.yzx + 33.33);
+    return frac((a.x + a.y) * a.z);
+}
+// ORBITAL. One workgroup owns the whole contact island. A frame stores
+// position/radius and velocity/impact so random seeks only need a buffer read.
+struct Body {
+    float4 pr;
+    float4 vi;
+};
+RWStructuredBuffer<Body> trajectory : register(u1);
+StructuredBuffer<Body> states : register(t8);
+Buffer<float2> drive : register(t5);
+#define BALLS 48
+#define HZ 90
+groupshared float4 predicted[BALLS];
+groupshared float3 speed[BALLS];
+
+float massInv(float radius) { return rcp(.012 + radius * radius * radius); }
+
+[numthreads(BALLS, 1, 1)] void solveCS(uint id : SV_GroupIndex) {
+    uint first = (uint)passData.x;
+    float3 seed = float3(pbdRand(id + 17), pbdRand(id + 51), pbdRand(id + 123));
+    float side = (id & 1) ? 1 : -1;
+    Body b;
+    if (first == 0) {
+        float3 lattice = float3(side * (2.45 + (id / 2) % 3 * 1.24),
+                                ((id / 6) % 4 - 1.5) * 1.17, (id / 24 - .5) * 1.31);
+        float radius = id < 2 ? .55 : .105 + .36 * seed.x * seed.x;
+        b.pr = float4(lattice + (seed - .5) * .11, radius);
+        b.vi = float4((seed.yzx - .5) * .56, 0);
+        trajectory[id] = b;
+    } else
+        b = trajectory[first * BALLS + id];
+    float im = massInv(b.pr.w);
+    [loop] for (uint stepIndex = first + 1; stepIndex <= (uint)passData.y; stepIndex++) {
+        float t = stepIndex / (float)HZ;
+        float2 control = drive[stepIndex] * pbdParams.xy;
+        float3 pos = b.pr.xyz;
+        float3 v = b.vi.xyz;
+        // Two moving attraction centres draw apart, then converge again.
+        float split = 2.65 * (smoothstep(5, 8, t) - smoothstep(9, 11.8, t)) +
+                      2.15 * (smoothstep(14, 17, t) - smoothstep(18, 21, t));
+        float3 axis = normalize(float3(cos(.29 * t), .46 * sin(.63 * t), sin(.29 * t)));
+        float3 goal = side * axis * split * pbdParams.z;
+        float3 d = goal - pos;
+        float3 current = cross(axis, pos) * .47 +
+                         float3(sin(1.7 * t + id), cos(t * 1.9 + id), sin(t + id * 3)) * .67;
+        v += (control.x * 3.35 * d * rsqrt(dot(d, d) + .64) + current * pbdParams.w -
+              v * .43) /
+             HZ;
+        v *= min(1, 6 / max(.001, length(v)));
+        float3 p = pos + v / HZ;
+        speed[id] = v;
+        float3 bounce = 0;
+        float hit = b.vi.w * .94;
+        [loop] for (int iteration = 0; iteration < 10; iteration++) {
+            predicted[id] = float4(p, b.pr.w);
+            GroupMemoryBarrierWithGroupSync();
+            float3 correction = 0;
+            [loop] for (uint j = 0; j < BALLS; j++) {
+                float4 other = predicted[j];
+                float3 n = p - other.xyz;
+                float r = b.pr.w + other.w;
+                float ds = dot(n, n);
+                if (j != id && ds < r * r) {
+                    float len = sqrt(max(ds, 1e-10));
+                    n /= len;
+                    float weight = im / (im + massInv(other.w));
+                    correction += n * ((r - len) * weight);
+                    if (iteration == 0) {
+                        float approach = max(0, dot(speed[j] - v, n));
+                        hit = max(hit, saturate(approach * .48));
+                        bounce += weight * n *
+                                  max(0, approach * (1 + min(.92, .62 * control.y)) -
+                                             (r - len) * HZ);
+                    }
+                }
+            }
+            GroupMemoryBarrierWithGroupSync();
+            p += correction * .82;
+        }
+        b.pr.xyz = p;
+        b.vi = float4((p - pos) * HZ + bounce, hit);
+        trajectory[stepIndex * BALLS + id] = b;
+        GroupMemoryBarrierWithGroupSync();
+    }
+}
+
+Body sampleBody(uint i) {
+    i %= BALLS;
+    float t = eyeTime.w * HZ;
+    uint k = (uint)t * BALLS + i;
+    Body b = states[k], next = states[k + BALLS];
+    b.pr = lerp(b.pr, next.pr, frac(t));
+    b.vi = lerp(b.vi, next.vi, frac(t));
+    return b;
+}"
+8 "" 2 48 0 0 0 0 0 0 0 0 0 "// @help Sample cached bodies. The velocity channel w carries recent collision energy.
+Body body = sampleBody(id);
+item.pos = body.pr.xyz;
+item.size = body.pr.w;
+item.angle = 0;
+item.color = lerp(float3(.035, .27, .39), float3(1, .24, .046), saturate(body.vi.w));"
+16 "porcelain" 23 0 0 0 0 0 0 0 0 0 0 ""
+1 "" 10 0 0 0 0 0 0 0 0 0 0 ""
+9 "" 3 0 0 0.12 0 0 0 0 0 0 0 "// @params Lift
+// @help Reuse each body as the parent of a second, smaller point.
+item.pos.y += item.size + k.x;
+item.size = .044;
+item.color = float3(1, .56, .11);"
+17 "porcelain" 23 0 0 0 0 0 0 0 0 0 0 ""
+3 "porcelain" 22 0 0 0 0 0 0 0 0 0 0 ""
+11 "" 1 24 0 0 0 0 0 0 0 0 0 "// @help The same unit sphere is scaled by every Item. Inspect the mesh with F3.
+return sphere(uv);"
+19 "" 4 0 0 0 0 0 0 0 0 0 0 "// @help Both calls share this material. F3 exposes the mesh used at both scales.
+float rim = pow(1 - saturate(dot(n, v)), 3);
+return color + .32 * rim;"
+27 "" 5 0 0 0 0 0 0 0 0 0 0 ""
+4 "" 25 16 0 -55 34 3.8 1 1 0.72 0.48 1.1 ""
+12 "" 25 16 0 118 23 2.1 1 0.22 0.56 1 1.65 ""
+20 "" 26 0 0 2.6 2.2 1.6 2.5 0 0 0 0 ""
+28 "" 27 42 0 0.018 14 0.62 0.65 0 0 0 0 "// @params Density|Reach|Forward|Dust
+// @help March from the camera to the visible surface. Directional shadows carve the shafts. Use more samples to reduce grain.
+float2 ndc = (uv * 2 - 1) * float2(rightAspect.w, -1) / forwardLens.w;
+float3 ray = normalize(forwardLens.xyz + rightAspect.xyz * ndc.x + upFocus.xyz * ndc.y);
+float depth = inputFrame.SampleLevel(linearClamp, uv, 0).a;
+float reach = min(max(.001, k.y), depth / max(.001, dot(ray, forwardLens.xyz)));
+float ds = reach / passData.y;
+float jitter = hash(dot(floor(uv * float2(1280, 720)), float2(17, 57)));
+float transmission = 1;
+float3 scattered = 0;
+float g = clamp(k.z, -.92, .92);
+[loop] for (int j = 0; j < (int)passData.y; j++) {
+    float3 pos = eyeTime.xyz + ray * ((j + jitter) * ds);
+    float density =
+        max(0, k.x) *
+        (1 + saturate(k.w) * sin(pos.y * 4 + sin(pos.x * 3 + time * .4) + pos.z * .78));
+    float opacity = 1 - exp(-density * ds);
+    float3 light = 0;
+    [unroll] for (int h = 0; h < 2; h++) {
+        SunData sun = suns[h];
+        if (sun.dir.w > 0) {
+            float3 q = sunProject(sun, pos);
+            float visibility = 1;
+            if (sun.axisY.w > 0 && max(abs(q.x), abs(q.y)) < .5 && abs(q.z) < .5) {
+                float lit = sunShadow[h].SampleCmpLevelZero(
+                    sunCompare, .5 + q.xy * float2(1, -1), .5 + q.z - .0004);
+                visibility = lerp(1, lit, sun.axisY.w);
+            }
+            float phase =
+                (1 - g * g) * pow(max(.006, 1 + g * g - 2 * g * dot(ray, sun.dir.xyz)), -1.5);
+            light += sun.tint.rgb * sun.dir.w * visibility * phase * .25;
+        }
+    }
+    scattered += light * opacity * transmission;
+    transmission *= 1 - opacity;
+}
+return color * transmission + scattered;"
+7 "" 6 0 0 0 0 0 0 0 0 0 0 "// @help Mix a dark horizon and a cool halo in normalized screen space.
+float2 q = uv - float2(.48, .43);
+return float3(.003, .005, .014) + float3(.024, .045, .086) * exp(-9 * dot(q, q));"
+256 "" 9 0 0 2 7.5 0.3 2.6 2.2 0 0 0 0 ""
+-1
+1 7 1 1 .29 .85 .6 .74 .4 .4 .4 .17 1 1 .18 1 1.08 0 .32 .01 .2 .48 0 .46 10 2 .65 .2
+0
+STAGE 0 "Contact solver"
+STAGE 8 "Collision dye"
+STAGE 16 "Render cluster"
+STAGE 1 "Read cluster"
+STAGE 9 "Satellite points"
+STAGE 17 "Render dots"
+STAGE 3 "Porcelain pass"
+STAGE 11 "Round mesh"
+STAGE 19 "Shared enamel"
+STAGE 27 "Shared draw"
+STAGE 4 "Sunset"
+STAGE 12 "Rim light"
+STAGE 20 "Bounce"
+STAGE 28 "Dust"
+STAGE 7 "Midnight"
+STAGE 256 "View"
